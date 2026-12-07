@@ -5,7 +5,7 @@ slurm:
   constraint: "gpu&hbm80g"  # 80 GB A100s: the joint does not fit 40 GB (docs/hpc.md)
   nodes: 1
   gpus: 4
-  time: '21:00:00'  # the ph201 mesh-100 joint: warm-up 13.8 h, 16 min per batch; 20 batches ≈ 19.5 h at order 2; check the NERSC queue table before submitting
+  time: '30:00:00'  # the ph201 mesh-100 joint at order 2: warm-up 5.8 + 8.0 h, 16 min per batch; order 3 with fog/curvature/ngbars ~10 % slower: ~15 h + 40 x 17.5 min ≈ 27 h, the whole run in one job (each resubmission waits the queue again)
 model:
   cell_size: 50.0  # 5000 / 100: final k_N 0.063 h/Mpc, the finest galaxy grid that holds on Abacus (pipeline 7.19)
   box_shape:
@@ -166,7 +166,7 @@ mcmc:
   - s_e
   - s_ed
   num_samples: 50
-  num_batches: 20  # first look; --resume (submit.py --resume) if the traces are sound
+  num_batches: 40  # the run ends after its batches (time is charged as used); --resume (submit.py --resume) for more
   num_chains: 4
   mesh_desired_energy_var: 1.0e-05
   mclmc:

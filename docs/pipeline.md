@@ -1085,12 +1085,13 @@ cached at the fiducial (what `pixel_exact` requires, §3.2; the same at fixed co
 (Eulerian bias times the field's amplitude) far better than either factor, so a galaxy posterior is a
 narrow ridge along `b1`–`sigma8`, which a diagonal mass matrix crosses slowly. With the key on, the
 sampled bias coordinate is `(1 + b1) sigma8 / sigma8_fid − 1` (montecosmo's `reparam_b1`, Eulerian `b1`
-at `a_fid` scaled by `sigma8 / sigma8_fid`), and `b1 = (1 + b̃1) sigma8_fid / sigma8 − 1` is what enters
-the model. Unlike montecosmo, whose prior is then on the scaled coordinate, a `factor` site restores
+at `a_fid` scaled by `sigma8 / sigma8_fid`; montecosmo keeps the function, but its model no longer calls it
+and samples `b1` and `b2` directly), and `b1 = (1 + b̃1) sigma8_fid / sigma8 − 1` is what enters
+the model. A `factor` site restores
 the configured prior on `b1` and adds the Jacobian `sigma8_fid / sigma8`: the posterior is the one of a
 run sampling `b1`, and runs with and without the key compare directly (`tests/test_model.py`: at one
-physical point the log-densities differ by the Jacobian alone). Only `b1` is scaled (montecosmo also
-scales `b2` by `sigma8²`). The key is recorded in `model.yaml`; its default (`false`) is the behaviour of
+physical point the log-densities differ by the Jacobian alone). Only `b1` is scaled (montecosmo's
+`reparam_b2`, `b2` by `sigma8²`, is unused). The key is recorded in `model.yaml`; its default (`false`) is the behaviour of
 the runs before it, whose `b1_` the analysis reads as `b1`. `reparam` needs `sigma8` to give `b1`: the
 analysis passes the fixed latents along.
 
@@ -3732,6 +3733,57 @@ Wishart likelihood of full-sky bandpowers in its place his posterior barely move
 his repository), so the Gaussian is kept: the Wishart form has no tractable counterpart on a masked sky. In the paper: the closure
 comparison (§6, the method) as numbers without a figure, `fig:twopt_cl` and `fig:twopt_abacus` (ph202, §5, the κ model).
 
+*Sampling `sigma8` in the galaxies-alone ph202 run* (`run_20261129_015641_62110210`, 85 batches; CPU jobs of
+2026-11-30, at the sampler state after batch 67, chains 0 and 3; widths in latent units). The effective sample
+size of `Omega_m` grows with the run (86, 178, 260, 316 at 20, 40, 60, 73 batches, split R̂ 1.02); that of
+`sigma8`, `b1` and `b2` does not (`sigma8` 6.5, 18.8, 8.5, 7.1, R̂ 1.3–1.4) and that of `bs2` falls (36 → 4): their
+correlation time is at least the run's length, and the chains sit at different `sigma8` (0.759, 0.790, 0.773,
+0.815 over batches 36–72). Of the combinations, `(1 + b1) sigma8` mixes (R̂ 1.11, ESS 52 over batches 36–72),
+`f sigma8`, `b2 sigma8^n` and `bs2 sigma8²` do not. Width of `sigma8_` with the field latent fixed (Hessian of
+the log-density over the 30 scalar latents by central differences of the gradient, symmetric to 1–1.5 %): every
+other latent fixed 0.047 / 0.052, the other scalars free 0.172 / 0.131, against the marginal 1.51. At fixed field
+the scalars form a ridge (`sigma8`–`Omega_m`–`b2`–`b1`–`bnpar`–`bfog`; freeing `b2` alone gives 0.061, freeing all but
+`Omega_m` 0.086), and most of the marginal width needs the field to move with `sigma8`. `bnpar` and `bfog` correlate
+at +0.985 at fixed field (chain 0; on chain 3 the curvature along their difference is at the noise of the
+differences): the field of the posterior separates them less than the true field (`bfog` 17.1 ± 0.9 at the true
+ICs). The field preconditioner does not free `sigma8`: its width with everything else fixed is 0.046 / 0.050 with
+`kaiser` and `b1_sigma8` (the run), 0.039 / 0.041 with `kaiser_dyn` and `b1_sigma8`, 0.016 / 0.017 with `kaiser` alone,
+0.0078 / 0.0083 with `kaiser_dyn` alone. A collective move along the ridge measured on the run's own samples
+(batches 50–84: the scalar latents regressed on `sigma8_`, mostly `b2_` −1.1 and `bs2_` −0.8 per unit; the latent
+field's power per |k| bin regressed on `sigma8_`, flat to < 0.006 per unit outside the largest-scale bin) is
+rejected at the state after batch 84: log acceptance ratio for a quarter of the marginal width −31 / −41 (chain
+0, up / down) and −25 / −50 (chain 3), for the full width −532 to −620, as bad as `sigma8_` alone (−19 / −37,
+−29 / −25; −409 to −476). Along the ridge the
+latent field keeps its power: what moves with `sigma8` is the field's configuration, not its amplitude.
+The trajectory length is not the limit: over batches 40–84 the mean squared displacement of `sigma8_` grows as
+lag^1.3–1.5 up to 20–40 samples (100–200 steps, one L = 200 ε) and saturates by 80 samples at 1.6, against twice
+the marginal variance 4.2 (`Omega_m_` saturates at twice its marginal variance, 2.0, `b2_` at 1.4 of 6.0, `bs2_` at
+1.6 of 7.4); beyond, it grows to 2.5 at 640 samples. Within one L a chain covers its local region, about 40 % of
+the posterior variance of `sigma8`; the rest is a separate, much slower drift of the chains between regions.
+Which field modes move with `sigma8` (state after batch 84, chains 0 and 3): the derivative of the field
+gradient with respect to `sigma8_` (central difference of two gradients), weighted by the field's adapted inverse
+mass (its local width) as the displacement that keeps the field at its conditional optimum, splits by |k| as
+0–0.03 h/Mpc 19 %, 0.03–0.063 26 %, 0.063–0.10 30 %, 0.10–0.16 20 % (the final grid's Nyquist is 0.063): half
+inside the band the galaxies measure, half in the initial modes above it, which enter the observed modes through
+the non-linear terms. Over batches 30–84, the field samples regressed mode by mode on `sigma8` explain no more
+than a permutation of `sigma8` below k 0.045 and 20 % more at k 0.063–0.10. The slow direction is a broadband
+reconfiguration of the initial field traded against `sigma8` and the non-linear biases, not one band of modes.
+The gradient is exact (state after batch 84, chain 0): against central differences of the log-density it agrees
+to 5–9 × 10⁻⁴ along `sigma8_` and `Omega_m_`, 10⁻⁵ along `b1_` and `b2_`, 10⁻⁴ along a random field direction,
+at three steps each. Its second differences are symmetric to the noise: scalar × field and field × field mixed
+derivatives along random field directions agree to 2 × 10⁻⁵–4 × 10⁻³ of √(H_ii H_jj). A Laplace profile of
+`sigma8` over the field (conjugate gradients on Hessian-vector products from gradient differences) does not
+converge: those products carry that noise, the field's curvatures span 1–300 in the sampler's units, and the
+cloud-in-cell paint makes the gradient discontinuous where particles cross cells.
+Half of that direction lies in initial modes above the data's Nyquist, which the 240³ initial field
+(`init_oversamp` 2.4, k_N 0.15) holds. montecosmo samples initial modes up to 1.5 times the final Nyquist
+(`init_oversamp` 3/2, no `k_cut`, default and `run/register.py` since 2026-06; before, `init_oversamp` 1 from
+2025-11, and the final Nyquist as `k_cut` earlier). The true-IC Newton fit of the ph202 galaxy config
+(`galaxy_likelihood_profile.py --mode newton --init_oversamp`, CPU, 2026-11-30;
+`figures/galaxy_likelihood_profile/abacus_gxyonly_cosmo_box5000_m100_ph202_fog_newton{,_init1p5,_init1p0}.json`)
+gives χ² 331 785 at 2.4, 346 459 at 1.5 (k_N 0.094) and 458 356 at 1.0 (k_N 0.063), with A_min 1.0027 ± 0.0021,
+1.0000 ± 0.0021 and 0.9988 ± 0.0024 and `bfog` 16.5, 24.5 and 33.6 taking up part of the missing modes.
+
 ## 8. Remaining steps before the paper
 
 **Before any galaxy or joint run** (no sampling, CPU). The two questions of 2026-11-16 are settled (§7.16, §7.19):
@@ -3807,13 +3859,18 @@ the production step and path length before production runs):
    closure sits at `sigma8` 0.837; key 12's at 0.811): they are read on the production run as well. The galaxies-alone ph202 run with the damping
    runs with the curvature of `b₁(z)` (`b1_curv_free`, §2.4) and, since 2026-11-27, the free ngbars
    (`gxy_ngbar_free`): the mock's n(z) is imposed, its galaxies lack the radial monopole of their sky, which the model
-   without them predicts (§7.19, χ² −755 / −618 at the true ICs); job 61979418 (without them) is cancelled; job 62110210 (18 h) is submitted, the true-IC tests with the ngbars passed (§7.19, *The
-   true-IC tests with the ngbars*). Expected
-   before it runs: the realisation proxy (`Omega_m` 0.3206, `sigma8` 0.8175) plus the P+B Fisher shift of the b(z)
+   without them predicts (§7.19, χ² −755 / −618 at the true ICs); job 61979418 (without them) is cancelled; job
+   62110210 ran after the true-IC tests with the ngbars passed (§7.19, *The true-IC tests with the ngbars*). Expected
+   before it ran: the realisation proxy (`Omega_m` 0.3206, `sigma8` 0.8175) plus the P+B Fisher shift of the b(z)
    hump left by the curvature (`sigma8` −0.003, `Omega_m` +0.0004), within the run's widths (0.0045, 0.019); a clear
-   departure is a model error not in that budget. The joint
+   departure is a model error not in that budget. Measured (`run_20261129_015641_62110210`, 40 batches, batches
+   20–39, numpyro split R̂): `Omega_m` 0.3222 ± 0.0049 (R̂ 1.05, ESS 93), at the proxy; `sigma8` 0.785 ± 0.018 (R̂
+   1.32, ESS 9), the means of five-batch blocks 0.799, 0.801, 0.810, 0.811, 0.791, 0.789, 0.780, 0.781, with `b1`
+   1.28, `b2` 0.91 along the same direction (third-order biases R̂ 1.7–2.0): `sigma8` is not converged and sits
+   where the run without the ngbars, the damping and the curvature ended (0.789). The joint
    config (`abacus/abacus_joint_so_cosmo_box5000_m100_ph202.yaml`) has the same galaxy model (`gxy_fog`,
-   `b2_slope_free`, `b1_curv_free` and the same starts and units of the biases).
+   `b2_slope_free`, `b1_curv_free`, `gxy_ngbar_free` and the same starts and units of the biases); job 62239674
+   (30 h, 40 batches, the whole run in one job: the queue estimate is the same for every wall time) is submitted.
    Not pursued at mesh 100: the noise level in the linear spectrum (a 1 % error moves `sigma8` by −0.0002), the
    one-point shape of the residual (`shuffle` follows the closure). The prior volume of the biases
    (flat priors on `b_n` at fixed `b_n·sigma8ⁿ` weigh `sigma8^{-n}`, a shift −n σ² of ln `sigma8`: −0.5 % for
@@ -3885,9 +3942,12 @@ the production step and path length before production runs):
 | k_max 0.1, noise free (`4dcad479` / `bc104de5`) | 0.3141 ± 0.0107 | 0.811 ± 0.024 | 0.3280 ± 0.0125 | 0.819 ± 0.025 |
 | k_max 0.1, noise fixed (`d5281a4b` / `d9aadee9`) | 0.3218 ± 0.0083 | 0.809 ± 0.023 | 0.3272 ± 0.0078 | 0.820 ± 0.022 |
 | k_max 0.2, noise free (`bbc8f6a3` / `bf260f6a`) | 0.3137 ± 0.0058 | 0.832 ± 0.017 | 0.3327 ± 0.0063 | 0.833 ± 0.016 |
+| k_min 0.005, k_max 0.1, noise fixed (`06dd159f` / `1c3a5610`) | 0.3198 ± 0.0063 | 0.803 ± 0.021 | 0.3176 ± 0.0061 | 0.810 ± 0.020 |
 
-   Freeing the noise widens `Omega_m` by 1.1 (k_max 0.06) and 1.3–1.6 (k_max 0.1), `sigma8` by 1.1. k_max 0.08, 0.12
-   and a lower k_min were asked as well.
+   k_min is 0.02 except in the last row. Freeing the noise widens `Omega_m` by 1.1 (k_max 0.06) and 1.3–1.6 (k_max
+   0.1), `sigma8` by 1.1. Lowering k_min from 0.02 to 0.005 (noise fixed, k_max 0.1) narrows `Omega_m` by 1.32 (ph201)
+   and 1.28 (ph202), `sigma8` by 1.08: the scales 0.005–0.02 carry the `Omega_m` information, as the k_min scan of the
+   Fisher below predicts (1.41 from k_min 0.02 to the fundamental mode). k_max 0.08 and 0.12 were asked as well.
 
    *Where the field-level model's `Omega_m` width comes from* (`logs/fs_fisher/fs_fisher.py`, CPU job 62096671). The
    power-spectrum Fisher of the light cone, each choice switched from the field-level model's to his, alone and
