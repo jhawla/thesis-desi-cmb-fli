@@ -34,6 +34,7 @@ import numpy as np
 import yaml
 
 from desi_cmb_fli import fisher as fi
+from desi_cmb_fli.model import default_config
 
 ROOT = Path(__file__).resolve().parents[1]
 BLUE, AQUA, ORANGE = "#2a78d6", "#1baf7a", "#eb6834"
@@ -180,6 +181,11 @@ def main():
         args.fig = str(Path(args.fig).with_name(Path(args.fig).stem + "_b1alpha.png"))
 
     cfg = yaml.safe_load(open(args.config))
+    # the model's priors under the config's, as get_model_from_config merges them: a config that sets
+    # only a latent's start (loc_fid, scale_fid) keeps the model's prior on it
+    cfg["latents"] = {
+        p: {**d, **cfg.get("latents", {}).get(p, {})} for p, d in default_config["latents"].items()
+    }
     cmb = cfg["cmb_lensing"]
     truth = {**cfg["truth_params"], **cfg.get("abacus_truth_params", {})}
     fog = bool(cfg["model"].get("gxy_fog", False))  # the damping counterterm free when the run samples it
@@ -194,9 +200,6 @@ def main():
         for p in ("b1_alpha", "b1_curv"):
             if p not in truth:
                 fid[p] = float(cfg["latents"].get(p, {}).get("loc_fid", 1.0 if p == "b1_alpha" else 0.0))
-    cfg["latents"].setdefault("b1_alpha", {"loc": 1.0, "scale": 1.0})
-    cfg["latents"].setdefault("bfog", {"loc": 0.0, "scale": 100.0})
-    cfg["latents"].setdefault("b1_curv", {"loc": 0.0, "scale": 10.0})
     kappa = fi.kappa_geometry(cfg)
     kmax = np.pi / float(cfg["model"]["cell_size"])
     nell_tab = np.loadtxt(cmb.get("cmb_noise_nell") or fi.NELL_FILE)
