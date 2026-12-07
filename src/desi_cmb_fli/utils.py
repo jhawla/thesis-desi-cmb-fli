@@ -136,6 +136,16 @@ def safe_div(x, y):
     return jnp.where(y == 0, 0, x / y_nozeros)
 
 
+def safe_sqrt(x):
+    """
+    Square root that is zero at x <= 0, with finite derivatives of every order there (double
+    where, as ``safe_div``): sqrt(P) at P(k = 0) = 0 otherwise gives inf * 0 = NaN in second
+    derivatives.
+    """
+    pos = x > 0
+    return jnp.where(pos, jnp.sqrt(jnp.where(pos, x, 1.0)), 0.0)
+
+
 def radecrad2cart(ra, dec, radius):
     """
     Convert RA, DEC (in degrees) and radius to Cartesian coordinates.

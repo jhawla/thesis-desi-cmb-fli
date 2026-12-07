@@ -57,6 +57,7 @@ from desi_cmb_fli.utils import (
     nvmap,
     r2chshape,
     rg2cgh,
+    safe_sqrt,
     ysafe_dump,
     ysafe_load,
 )
@@ -2293,7 +2294,7 @@ class FieldLevelModel(Model):
 
         if self.precond in ["direct", "fourier"]:
             scale = jnp.ones(self.init_shape)
-            transfer = pmeshk**0.5
+            transfer = safe_sqrt(pmeshk)
 
         elif self.precond == "kaiser":
             cosmo_fid, bE_fid = get_cosmology(**self.loc_fid), 1 + self.loc_fid["b1"]
@@ -2301,14 +2302,14 @@ class FieldLevelModel(Model):
             pmeshk_fid = lin_power_mesh(cosmo_fid, self.init_shape, self._sim_shape)
 
             scale = (1 + boost_fid**2 * pmeshk_fid / noise_eff) ** 0.5
-            transfer = pmeshk**0.5 / scale
+            transfer = safe_sqrt(pmeshk) / scale
             scale = cgh2rg(scale, norm="amp")
 
         elif self.precond == "kaiser_dyn":
             boost = kaiser_boost(cosmo, self.a_fid, bE, self.init_shape, self.los)
 
             scale = (1 + boost**2 * pmeshk / noise_eff) ** 0.5
-            transfer = pmeshk**0.5 / scale
+            transfer = safe_sqrt(pmeshk) / scale
             scale = cgh2rg(scale, norm="amp")
 
         return scale, transfer

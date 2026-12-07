@@ -176,12 +176,14 @@ def lin_power_interp(cosmo=Cosmology, a=1.0, n_interp=256):
         pows = pows * a2g(cosmo, jnp.asarray(a)) ** 2
     logpows = jnp.log(pows)
 
-    # Interpolate in semilogy space with logspaced k values, correctly handles k==0,
-    # as interpolation in loglog space can produce nan gradients
+    # Interpolate log P in k (semilogy); zero outside [ks[0], ks[-1]] (k = 0). The outside k are
+    # moved inside before the interpolation and masked after: a -inf fill gives NaN second
+    # derivatives (0 * inf in Hessian-vector products).
     def pow_fn(x):
-        return jnp.exp(
-            jnp.interp(x.reshape(-1), ks, logpows, left=-jnp.inf, right=-jnp.inf)
-        ).reshape(x.shape)
+        flat = x.reshape(-1)
+        inside = (flat >= ks[0]) & (flat <= ks[-1])
+        logp = jnp.interp(jnp.where(inside, flat, ks[0]), ks, logpows)
+        return jnp.where(inside, jnp.exp(logp), 0.0).reshape(x.shape)
 
     return pow_fn
 
