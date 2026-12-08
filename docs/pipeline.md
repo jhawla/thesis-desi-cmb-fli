@@ -3784,6 +3784,31 @@ Half of that direction lies in initial modes above the data's Nyquist, which the
 gives χ² 331 785 at 2.4, 346 459 at 1.5 (k_N 0.094) and 458 356 at 1.0 (k_N 0.063), with A_min 1.0027 ± 0.0021,
 1.0000 ± 0.0021 and 0.9988 ± 0.0024 and `bfog` 16.5, 24.5 and 33.6 taking up part of the missing modes.
 
+*Information at mesh 100 and 160: P, P+B and the field level* (galaxies alone, ph202 `gxy_fog` model). Light-cone
+Fisher over the cube to its corner, tree-level bispectrum, Gaussian covariance, free `Omega_m`, `sigma8`, `b1`, `b2`,
+`bs2`, `bn2`, `bnpar`, `b1_alpha`, `bfog`, `b2_slope`, `b1_curv` (`logs/bispec_fisher/bispec_fisher_curv.py --case fog
+--curv --nk 32 --nchi 16 --cell {50,31.25} [--ponly]`, CPU job 62830791, `logs/bispec_fisher/m160cmp_*.log`),
+σ(`Omega_m`) / σ(`sigma8`): mesh 100 P 0.00409 / 0.0218, P+B 0.00326 / 0.0177; mesh 160 P 0.00183 / 0.0114, P+B
+0.00121 / 0.00675. The field-level Fisher of the run's model (`logs/field_response/fisher_field.py`: Gauss–Newton
+curvature with the prior at the true ICs, the truth cosmology and the true-IC Newton biases, every latent of
+`abacus_gxyonly_cosmo_box5000_m100_ph202_fog.yaml` free with its prior, the field marginalised by conjugate gradients
+on F z = e_σ8 to a relative residual 7.9 × 10⁻³ in 90 Hessian-vector products of 36 s; CPU jobs 62830392, 62832163,
+`ffisher_abacus_gxyonly_cosmo_box5000_m100_ph202_fog_sigma8_.json`) gives σ(`sigma8`) = 0.0130 at mesh 100, 1.37
+times below P+B; with the field held, 0.0010. The solution's field part lies 47 % at k < 0.03, 32 % at 0.03–0.063,
+18 % at 0.063–0.094. The three Fishers differ in their parameters (the bispectrum Fisher has no order-3 biases or
+ngbars); the four chains of run 62110210 spread over 0.759–0.815 in `sigma8`.
+
+*The softest directions over several chain states* (`logs/field_response/lanczos_avg.py`, CPU job 62830791; run
+62110210 after batch 84). Lanczos on the Fisher metric averaged over chains 0 and 3, in the units of the run's diagonal
+mass (142 iterations): lowest eigenvalues 0.022, 0.034, 0.048, 0.070, 0.10, 0.13, 0.17, 0.22. Along each of these
+eight directions the exact log-density's curvature over ±½ width is 0.99–1.01 of the eigenvalue at chains 0 and 3,
+1.01–1.06 at chains 1 and 2 (not used). Their scalar share is at most 0.5 %, against 6–58 % for the soft directions of
+a single state: averaging stiffens the state-specific `sigma8`–bias–field directions out of the soft space, and what
+transfers is the large-scale field (k < 0.03 for the three softest). The run's diagonal mass on the field latents is
+flat in k (median 27–31, 22 above k 0.16), while the variance across the four chains (ddof 1, averaged over the
+modes of a band) is 7.1, 8.5, 7.5 times the band's median mass at k < 0.01, 0.01–0.02, 0.02–0.03, 5.7 and 4.4 to the
+data's Nyquist, 3.6, 2.6, 2.2 and 1.7 above it (`sampler_state.pkl`).
+
 ## 8. Remaining steps before the paper
 
 **Before any galaxy or joint run** (no sampling, CPU). The two questions of 2026-11-16 are settled (§7.16, §7.19):
@@ -3947,7 +3972,7 @@ the production step and path length before production runs):
    k_min is 0.02 except in the last row. Freeing the noise widens `Omega_m` by 1.1 (k_max 0.06) and 1.3–1.6 (k_max
    0.1), `sigma8` by 1.1. Lowering k_min from 0.02 to 0.005 (noise fixed, k_max 0.1) narrows `Omega_m` by 1.32 (ph201)
    and 1.28 (ph202), `sigma8` by 1.08: the scales 0.005–0.02 carry the `Omega_m` information, as the k_min scan of the
-   Fisher below predicts (1.41 from k_min 0.02 to the fundamental mode). k_max 0.08 and 0.12 were asked as well.
+   Fisher below predicts (1.41 from k_min 0.02 to the fundamental mode).
 
    *Where the field-level model's `Omega_m` width comes from* (`logs/fs_fisher/fs_fisher.py`, CPU job 62096671). The
    power-spectrum Fisher of the light cone, each choice switched from the field-level model's to his, alone and
