@@ -20,7 +20,9 @@ model:
   bias_evolution: redshift  # redshift: on the light cone b1 evolves with b1_alpha, b2 and bs2 follow b1 (quenched-galaxy relations, arXiv:2412.06886); none: constant biases (pipeline 2.4)
   bias_order: 2  # Lagrangian bias expansion: 2 = b1, b2, bs2, bn2 (+ bnpar, b1_alpha); 3 adds b3, bds2, bs3 (montecosmo's third order; lpt/nbody only), pipeline 2.4
   b1_sigma8: true  # the sampler moves (1 + b1) sigma8 / sigma8_fid instead of b1 (same prior on b1, same posterior; b1 and sigma8 decorrelate); false: b1, as runs before this key, pipeline 5
+  b2_sigma8: false  # true: the sampler moves (b2 + 8/21 b1)(sigma8 / sigma8_fid)^2 - 8/21 b1 instead of b2 (montecosmo's reparam_b2; same prior on b2, same posterior); false: b2, as runs before this key, pipeline 5
   gxy_ngbar_free: false  # true: one free relative mean density ngbar_<b> (prior N(1, 1), low 0) per radial shell of sqrt(3) cell, on the counts and their variance; takes an imposed n(z) or randoms with the data's n(z) (the radial integral constraint), pipeline 3.1, 7.19
+  gxy_kmax_sphere: false  # true: galaxy likelihood on the Fourier modes 0 < |k| < k_Nyquist of the whitened residual (cube corners and k = 0 dropped), noise power s_e^2 + s_ek2 k^2, cells outside the survey padded with a fixed noise draw (montecosmo lrg-cutsky); false: per-cell Normal over the whole cube, pipeline 3.1
   gxy_fog: false  # true: Finger-of-God damping counterterm bfog sampled, the redshift-space galaxy field g + (bfog/2) d_par^2 g on the paint grid (needs RSD and lpt/nbody), pipeline 2.4
   b1_curv_free: false  # true: latent b1_curv bends the linear bias law, (1 + b1)(D_fid/D)^(b1_alpha + b1_curv ln(D_fid/D)) (0 = the power law); needs bias_evolution redshift on the light cone, pipeline 2.4
   b2_slope_free: false  # true: latent b2_slope scales how b2(z) follows b1(z) (1 = the quenched relation); needs bias_evolution redshift on the light cone, pipeline 2.4
@@ -142,6 +144,13 @@ latents:
     scale: 1.0
     scale_fid: 0.1
     loc_fid: 1.0
+  s_ek2:  # (Mpc/h)^2, with model.gxy_kmax_sphere only; k^2 term of the galaxy noise power s_e^2 + s_ek2 k^2, pipeline 3.1
+    loc: 0.0
+    scale: 100.0
+    scale_fid: 1.0
+    loc_fid: 0.0
+    low: 0.0
+    high: 1000.0
   b1_curv:  # with model.b1_curv_free only; curvature of ln(1 + b1) in ln D (0 = the power law), pipeline 2.4
     loc: 0.0
     scale: 10.0
@@ -160,6 +169,7 @@ mcmc:
   num_samples: 50
   num_batches: 140
   num_chains: 4
+  overdisp_scalars: 0.0  # > 0: the chains start the all-params warm-up (STEP 2) with the scalars spread evenly over +-overdisp_scalars in sampled units (scale_fid), shuffled per latent (montecosmo overdisp_scalars); 0: all chains at the same point, pipeline 5
 
 
   mesh_desired_energy_var: 0.00001  # STEP 1 (mesh only)
@@ -168,6 +178,7 @@ mcmc:
     desired_energy_var: 0.0000001 # STEP 2/3
     diagonal_preconditioning: true
     thinning: 5
+    eval_per_ess: 1000  # trajectory length L = 0.4 eval_per_ess / 2 x step size (1000: L = 200 steps, every run before this key), docs/pipeline.md 5
 
 # Observation mode: "closure" or "abacus"
 observation_mode: abacus

@@ -495,54 +495,6 @@ def _galaxy_bias(bg, theta, k, z):
     return b
 
 
-def galaxy_fisher_3d_cosmo(
-    bgs, fid, survey, kmax, params=COSMO_PARAMS, kmin=None, density_scale=1.0, rsd=True,
-    steps=None, n_chi=160, n_k=240, n_mu=48,
-):
-    """3-D redshift-space galaxy Fisher on ``params`` by central differences, cosmology included,
-    with the Finger-of-God terms of the model: P = (b + f mu^2 + bnpar k^2 mu^2)^2 (1 - bfog k^2 mu^2 / 2)^2
-    P_lin (the velocity ``bnpar D grad delta_L`` projected on the line of sight adds bnpar k_par^2 delta;
-    the damping counterterm ``g + bfog/2 d_par^2 g`` of ``gxy_fog``).
-
-    As at the field level, the galaxies sit at their fiducial comoving distances (the data are
-    painted once): volume, n(chi) and the k grid are those of the fiducial background, and a
-    cosmology moves only the redshift z(chi) of each distance, hence the growth, the growth rate and
-    the linear power there. No Alcock-Paczynski information. Same integral as ``galaxy_fisher_3d``,
-    over the Fourier cube of the grid whose Nyquist frequency is ``kmax``.
-    """
-    steps = {**FD_STEPS, **(steps or {})}
-    bg0 = bgs(fid)
-    chi_lo, chi_hi = float(bg0.chi_of_z(survey["zmin"])), float(bg0.chi_of_z(survey["zmax"]))
-    V = 4 * np.pi / 3 * survey["fsky"] * (chi_hi**3 - chi_lo**3)
-    kmin = 2 * np.pi / V ** (1 / 3) if kmin is None else kmin
-    chi = np.linspace(chi_lo, chi_hi, n_chi)
-    dV = 4 * np.pi * survey["fsky"] * chi**2 * np.gradient(chi)
-    nbar = nbar_of_chi(bg0, chi, survey, density_scale)
-    lnk = np.linspace(np.log(kmin), np.log(np.sqrt(3.0) * kmax), n_k)
-    k = np.exp(lnk)
-    mu, wmu = np.polynomial.legendre.leggauss(n_mu)
-    K, MU = k[None, :, None], mu[None, None, :]
-
-    def power(theta):
-        bg = bgs(theta)
-        Z = bg.z_of_chi(chi)[:, None, None]
-        rsd_mu2 = (bg.growth_rate(Z) + theta.get("bnpar", 0.0) * K**2) * MU**2 if rsd else 0.0
-        fog = 1 - 0.5 * theta.get("bfog", 0.0) * K**2 * MU**2 if rsd else 1.0
-        return ((_galaxy_bias(bg, theta, K, Z) + rsd_mu2) * fog) ** 2 * bg.plin(K, Z)
-
-    P = power(fid)
-    dP = _central_differences(power, fid, params, steps)
-    n = nbar[:, None, None]
-    inv_var = (n / (n * P + 1.0)) ** 2
-    weight = (dV[:, None, None] * (k**3 * cube_mode_fraction(k / kmax))[None, :, None]
-              * wmu[None, None, :] / (2 * (2 * np.pi) ** 2))
-    F = np.zeros((len(params), len(params)))
-    for i, a in enumerate(params):
-        for j, c in enumerate(params[: i + 1]):
-            F[i, j] = F[j, i] = np.trapezoid((weight * dP[a] * dP[c] * inv_var).sum(axis=(0, 2)), lnk)
-    return F
-
-
 def angular_fisher_cosmo(
     bgs, fid, survey, kappa, probes="gk", params=COSMO_PARAMS, density_scale=1.0,
     noise_scaling=1.0, nell=None, los="noise", n_shells=10, ell_min=2, steps=None, n_chi=400,
@@ -638,5 +590,143 @@ def prior_fisher(latents, params):
     return np.diag([1.0 / float(latents[p]["scale"]) ** 2 for p in params])
 
 
-def marginal(F, params, name):
-    return float(np.sqrt(np.linalg.inv(F)[params.index(name), params.index(name)]))
+# ---------------------------------------------------------------------------------------------
+# Light-cone power spectrum and tree-level bispectrum of the field-level galaxy model
+# ---------------------------------------------------------------------------------------------
+
+PB_STEPS = {**FD_STEPS, "b2": 0.05, "bs2": 0.05, "b2_slope": 0.05}
+PB_PARAMS = ("Omega_m", "sigma8", "b1", "b2", "bs2", "bn2", "bnpar", "b1_alpha", "bfog", "b2_slope", "b1_curv")
+
+
+def eulerian_biases(bg, theta, z, bias_evolution="redshift"):
+    """Eulerian (b1, b2, bs2) at redshift z of the model's Lagrangian biases (docs/pipeline.md 2.4): with
+    ``bias_evolution='redshift'`` 1 + b1(z) = (1 + b1)(D(z_b1)/D(z))^(b1_alpha + b1_curv ln(D(z_b1)/D(z))),
+    b2(z) = b2 + b2_slope [q2(b1(z)) - q2(b1)], bs2(z) = bs2 + qs(b1(z)) - qs(b1) (quenched relations);
+    'none' holds them. Eulerian at second order: b2E = b2L + 8/21 b1L (b2 multiplies delta^2 / 2),
+    bs2E = bs2L - 2/7 b1L."""
+    from desi_cmb_fli.bricks import quenched_bias_relation
+
+    if bias_evolution == "redshift":
+        lnd = np.log(bg.growth(theta["z_b1"]) / bg.growth(z))
+        b1L = (1 + theta["b1"]) * np.exp((theta.get("b1_alpha", 0.0) + theta.get("b1_curv", 0.0) * lnd) * lnd) - 1
+        (q2, qs), (q2r, qsr) = quenched_bias_relation(b1L), quenched_bias_relation(theta["b1"])
+        b2L = theta.get("b2", 0.0) + theta.get("b2_slope", 1.0) * (q2 - q2r)
+        bs2L = theta.get("bs2", 0.0) + qs - qsr
+    elif bias_evolution == "none":
+        b1L, b2L, bs2L = theta["b1"], theta.get("b2", 0.0), theta.get("bs2", 0.0)
+    else:
+        raise ValueError(f"bias_evolution {bias_evolution!r}: no Fisher model")
+    return 1 + b1L, b2L + 8 / 21 * b1L, bs2L - 2 / 7 * b1L
+
+
+def _f2(c, ka, kb):
+    return 5 / 7 + 0.5 * c * (ka / kb + kb / ka) + 2 / 7 * c**2
+
+
+def _g2(c, ka, kb):
+    return 3 / 7 + 0.5 * c * (ka / kb + kb / ka) + 4 / 7 * c**2
+
+
+def galaxy_pb_fisher(bgs, fid, params, survey, cell, s_e=1.0, bias_evolution="redshift", bispectrum=True,
+                     n_k=64, n_chi=16, n_mu=12, n_phi=12, n_kp=240, n_mup=48, steps=None):
+    """Light-cone Fisher of the galaxies' redshift-space power spectrum and tree-level bispectrum on
+    ``params``, with the field-level model's bias laws (``eulerian_biases``), returned as (F_P, F_B).
+
+    As at the field level, the galaxies sit at their fiducial comoving distances (the data are painted once):
+    a cosmology moves only the redshift z(chi) of each distance, hence the growth, the growth rate and the
+    linear power there; the catalogue n(z), every mode of the final grid's Fourier cube (|k_i| <= pi / cell, weighted by
+    ``cube_mode_fraction`` to sqrt(3) pi / cell, each leg of a triangle too), k >= 2 pi / V^(1/3),
+    no Alcock-Paczynski. Noise power s_e^2 / nbar. Kernels: Z1 = b1E - bn2 k^2 + (f + bnpar k^2) mu^2,
+    times W = 1 - bfog k^2 mu^2 / 2 on every leg; Z2 the redshift-space kernel of Scoccimarro et al. with
+    b1E, b2E, bs2E and f (bn2, bnpar not in Z2). Gaussian covariances, no P-B cross covariance.
+    F_B = sum_shells dV int_{k1>=k2>=k3} dk1 dk2 dk3 k1 k2 k3 / (2 pi)^6 2 pi int dmu1 int dphi dB dB / (P1 P2 P3).
+    """
+    steps = {**PB_STEPS, **(steps or {})}
+    bg0 = bgs(fid)
+    kN = np.pi / cell
+    kmax = np.sqrt(3.0) * kN
+    chi_lo, chi_hi = float(bg0.chi_of_z(survey["zmin"])), float(bg0.chi_of_z(survey["zmax"]))
+    kmin = 2 * np.pi / (4 * np.pi / 3 * survey["fsky"] * (chi_hi**3 - chi_lo**3)) ** (1 / 3)
+    chis = np.linspace(chi_lo, chi_hi, n_chi + 1)
+    chim = 0.5 * (chis[1:] + chis[:-1])
+    dV = 4 * np.pi / 3 * survey["fsky"] * (chis[1:] ** 3 - chis[:-1] ** 3)
+    nbar = nbar_of_chi(bg0, chim, survey)
+
+    # power spectrum: log k x mu
+    lnk = np.linspace(np.log(kmin), np.log(kmax), n_kp)
+    kp = np.exp(lnk)
+    mup, wmup = np.polynomial.legendre.leggauss(n_mup)
+    KP, MUP = kp[:, None], mup[None, :]
+    wP = (kp**3 * cube_mode_fraction(kp / kN))[:, None] * wmup[None, :] / (8 * np.pi**2)
+
+    # bispectrum: ordered triangles of bin centres (tie weights) x (mu1, phi) orientations
+    dk = (kmax - kmin) / n_k
+    kc = kmin + (np.arange(n_k) + 0.5) * dk
+    i1, i2, i3 = np.meshgrid(*[np.arange(n_k)] * 3, indexing="ij")
+    sel = (i1 >= i2) & (i2 >= i3) & (kc[i3] >= kc[i1] - kc[i2])
+    i1, i2, i3 = i1[sel], i2[sel], i3[sel]
+    tie = np.where((i1 == i2) & (i2 == i3), 1 / 6, np.where((i1 == i2) | (i2 == i3), 1 / 2, 1.0))
+    k1, k2, k3 = kc[i1], kc[i2], kc[i3]
+    wtri = (tie * k1 * k2 * k3 * dk**3 / (2 * np.pi) ** 6 * cube_mode_fraction(k1 / kN)
+            * cube_mode_fraction(k2 / kN) * cube_mode_fraction(k3 / kN))
+    c12 = np.clip((k3**2 - k1**2 - k2**2) / (2 * k1 * k2), -1, 1)[:, None, None]
+    c23 = np.clip((k1**2 - k2**2 - k3**2) / (2 * k2 * k3), -1, 1)[:, None, None]
+    c31 = np.clip((k2**2 - k3**2 - k1**2) / (2 * k3 * k1), -1, 1)[:, None, None]
+    mu1, wmu = np.polynomial.legendre.leggauss(n_mu)
+    phi = (np.arange(n_phi) + 0.5) * 2 * np.pi / n_phi
+    K1, K2, K3 = (k[:, None, None] for k in (k1, k2, k3))
+    M1 = mu1[None, :, None]
+    M2 = M1 * c12 + np.sqrt(1 - M1**2) * np.sqrt(1 - c12**2) * np.cos(phi)[None, None, :]
+    M3 = -(K1 * M1 + K2 * M2) / K3
+    worient = 2 * np.pi * wmu[None, :, None] * (2 * np.pi / n_phi)
+
+    def kernels(theta, chi):
+        bg = bgs(theta)
+        z = float(bg.z_of_chi(chi))
+        return bg, z, float(bg.growth_rate(z)), [float(b) for b in eulerian_biases(bg, theta, z, bias_evolution)]
+
+    def z1(theta, b1E, f, k, m):
+        return (b1E - theta.get("bn2", 0.0) * k**2 + (f + theta.get("bnpar", 0.0) * k**2) * m**2) * (
+            1 - 0.5 * theta.get("bfog", 0.0) * k**2 * m**2)
+
+    def power(theta, chi):
+        bg, z, f, (b1E, _, _) = kernels(theta, chi)
+        return z1(theta, b1E, f, KP, MUP) ** 2 * bg.plin(KP, z)
+
+    def bispec(theta, chi):
+        bg, z, f, (b1E, b2E, bs2E) = kernels(theta, chi)
+
+        def w(k, m):
+            return 1 - 0.5 * theta.get("bfog", 0.0) * k**2 * m**2
+
+        def z2(ka, ma, kb, mb, c, kout):
+            kmu = ka * ma + kb * mb
+            return (b1E * _f2(c, ka, kb) + f * (kmu / kout) ** 2 * _g2(c, ka, kb)
+                    + 0.5 * f * kmu * (ma / ka * (b1E + f * mb**2) + mb / kb * (b1E + f * ma**2))
+                    + b2E / 2 + bs2E * (c**2 - 1 / 3))
+
+        P1, P2, P3 = (bg.plin(k, z) for k in (K1, K2, K3))
+        a, b, c = z1(theta, b1E, f, K1, M1), z1(theta, b1E, f, K2, M2), z1(theta, b1E, f, K3, M3)
+        B = 2 * (a * b * z2(K1, M1, K2, M2, c12, K3) * w(K3, M3) * P1 * P2
+                 + b * c * z2(K2, M2, K3, M3, c23, K1) * w(K1, M1) * P2 * P3
+                 + c * a * z2(K3, M3, K1, M1, c31, K2) * w(K2, M2) * P3 * P1)
+        return B, (a**2 * P1, b**2 * P2, c**2 * P3)
+
+    n = len(params)
+    FP, FB = np.zeros((n, n)), np.zeros((n, n))
+    for ic, chi in enumerate(chim):
+        if nbar[ic] <= 0:
+            continue
+        N = s_e**2 / nbar[ic]
+        dP = _central_differences(lambda th, chi=chi: power(th, chi), fid, params, steps)
+        ivP = dV[ic] * wP / (power(fid, chi) + N) ** 2
+        if bispectrum:
+            legs = bispec(fid, chi)[1]
+            ivB = dV[ic] * wtri[:, None, None] * worient / ((legs[0] + N) * (legs[1] + N) * (legs[2] + N))
+            dB = _central_differences(lambda th, chi=chi: bispec(th, chi)[0], fid, params, steps)
+        for i, a in enumerate(params):
+            for j, b in enumerate(params[: i + 1]):
+                FP[i, j] = FP[j, i] = FP[i, j] + np.trapezoid((ivP * dP[a] * dP[b]).sum(axis=1), lnk)
+                if bispectrum:
+                    FB[i, j] = FB[j, i] = FB[i, j] + np.sum(ivB * dB[a] * dB[b])
+    return FP, FB

@@ -306,3 +306,36 @@ def test_b1_sigma8_same_posterior():
         assert np.isclose(float(back["sigma8"]), s8, rtol=1e-6)
         diff = float(new.logpdf(z_new) - old.logpdf(z_old))
         assert np.isclose(diff, -np.log(s8 / s8_fid), atol=2e-2), (s8, diff)
+
+
+@pytest.mark.parametrize("with_b1", [False, True])
+def test_b2_sigma8_same_posterior(with_b1):
+    """b2_sigma8 (montecosmo's reparam_b2), alone or with b1_sigma8: reparam goes back and forth, the
+    sampled b2 is (b2 + 8/21 b1) (sigma8 / sigma8_fid)^2 - 8/21 b1, and at one physical point the
+    log-density differs from the one in (b1, b2) by the Jacobian -(2 [+ 1]) log(sigma8 / sigma8_fid)
+    alone (docs/pipeline.md 5)."""
+    cfg = default_config | {"mesh_shape": (16, 16, 16), "box_shape": (100.0, 100.0, 100.0)}
+    old = FieldLevelModel(**cfg)
+    new = FieldLevelModel(**(cfg | {"b2_sigma8": True, "b1_sigma8": with_b1}))
+    scalars = {"Omega_m": 0.3, "sigma8": 0.8, "b1": 1.0, "b2": 0.3, "bs2": 0.0, "bn2": 0.0}
+    truth = old.predict(samples=scalars, frombase=True, hide_base=False, hide_samp=False)
+    base = old.reparam({k: v for k, v in truth.items() if k.endswith("_")})
+    base = {k: v for k, v in base.items() if k in old.latents or k == "init_mesh"}
+    for m in (old, new):
+        m.reset()
+        m.condition({"obs": truth["obs"]})
+        m.block()
+    s8_fid = old.loc_fid["sigma8"]
+    power = 2 + with_b1
+    for s8, b1, b2 in [(0.6, 1.3, 0.5), (1.0, 0.7, -0.2), (s8_fid, 1.1, 0.4)]:
+        point = base | {"sigma8": s8, "b1": b1, "b2": b2}
+        z_old, z_new = old.reparam(point, inv=True), new.reparam(point, inv=True)
+        back = new.reparam(z_new)
+        assert np.isclose(float(back["b2"]), b2, rtol=1e-5, atol=1e-6)
+        assert np.isclose(float(back["b1"]), b1, rtol=1e-5)
+        conf = new.latents["b2"]
+        b2s = float(z_new["b2_"]) * conf["scale_fid"] + conf["loc_fid"]
+        expected = (b2 + 8 / 21 * b1) * (s8 / s8_fid) ** 2 - 8 / 21 * b1
+        assert np.isclose(b2s, expected, rtol=1e-5, atol=1e-6)
+        diff = float(new.logpdf(z_new) - old.logpdf(z_old))
+        assert np.isclose(diff, -power * np.log(s8 / s8_fid), atol=2e-2), (s8, diff)

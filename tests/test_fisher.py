@@ -303,13 +303,19 @@ def test_galaxies_alone_leave_b1_and_sigma8_degenerate_and_kappa_breaks_it():
     assert corr(Fgk) > 1e-3
 
 
+def pk_fisher(fid, params, s):
+    """The power-spectrum Fisher of ``galaxy_pb_fisher`` on the toy, the grid's Nyquist KMAX, and its k_min."""
+    FP, _ = fi.galaxy_pb_fisher(toy_cache(), fid, params, s, np.pi / KMAX, bias_evolution="none",
+                                bispectrum=False, n_chi=40, n_kp=3000)
+    return FP, 2 * np.pi / shell_volume(s) ** (1 / 3)
+
+
 def test_sigma8_information_of_the_galaxies_is_the_mode_count():
     """No shot noise, no RSD: P = b^2 sigma8^2 P0, so F = V ((6/pi) kmax^3 - kmin^3) / (3 pi^2 sigma8^2)
     over the grid's Fourier cube."""
     s = survey(1e14)
-    F = fi.galaxy_fisher_3d_cosmo(toy_cache(), FID, s, KMAX, params=("sigma8",), kmin=KMIN,
-                                  rsd=False, n_chi=400, n_k=2000)
-    expected = shell_volume(s) * (CUBE_K3 * KMAX**3 - KMIN**3) / (3 * np.pi**2 * 0.8**2)
+    F, kmin = pk_fisher(FID, ("sigma8",), s)
+    expected = shell_volume(s) * (CUBE_K3 * KMAX**3 - kmin**3) / (3 * np.pi**2 * 0.8**2)
     np.testing.assert_allclose(F[0, 0], expected, rtol=2e-3)
 
 
@@ -317,10 +323,9 @@ def test_the_finger_of_god_term_is_bnpar_k2_mu2():
     """No growth rate, no shot noise: dP/dbnpar = 2 b P k^2 mu^2 / b^2 at bnpar 0, so
     F = V (4 / b^2) (2/5) int k^6 c dk / (8 pi^2), int_0^sqrt3 x^6 c dx = 38 / (15 pi) for the cube."""
     s, fid = survey(1e14), {**FID, "bn2": 0.0, "bnpar": 0.0}
-    F = fi.galaxy_fisher_3d_cosmo(toy_cache(), fid, s, KMAX, params=("bnpar",), kmin=KMIN,
-                                  n_chi=400, n_k=3000)
+    F, kmin = pk_fisher(fid, ("bnpar",), s)
     b = 1 + fid["b1"]
-    k6 = 38 / (15 * np.pi) * KMAX**7 - KMIN**7 / 7
+    k6 = 38 / (15 * np.pi) * KMAX**7 - kmin**7 / 7
     expected = shell_volume(s) * 4 / b**2 * 2 / 5 * k6 / (8 * np.pi**2)
     np.testing.assert_allclose(F[0, 0], expected, rtol=3e-3)
 
@@ -329,8 +334,40 @@ def test_the_fog_damping_is_bnpar_up_to_b_over_2_without_growth_rate():
     """No growth rate: (b + bnpar k^2 mu^2)(1 - bfog k^2 mu^2 / 2) at 0 gives dP/dbfog = -(b/2) dP/dbnpar,
     so F_bfog = (b/2)^2 F_bnpar and the two are degenerate (the growth rate is what separates them)."""
     s, fid = survey(1e14), {**FID, "bn2": 0.0, "bnpar": 0.0, "bfog": 0.0}
-    F = fi.galaxy_fisher_3d_cosmo(toy_cache(), fid, s, KMAX, params=("bnpar", "bfog"), kmin=KMIN,
-                                  n_chi=400, n_k=3000)
+    F, _ = pk_fisher(fid, ("bnpar", "bfog"), s)
     b = 1 + fid["b1"]
     np.testing.assert_allclose(F[1, 1], (b / 2) ** 2 * F[0, 0], rtol=1e-6)
     np.testing.assert_allclose(F[0, 1], -(b / 2) * F[0, 0], rtol=1e-6)
+
+
+class GrowingToy(ToyBackground):
+    """The toy with D = 1 / (1 + z)."""
+
+    def growth(self, z):
+        return 1.0 / (1.0 + np.asarray(z))
+
+
+def test_eulerian_biases_at_the_reference_redshift_are_the_second_order_advection():
+    th = {"b1": 1.2, "b2": 0.4, "bs2": -0.1, "b1_alpha": 1.0, "b1_curv": -2.0, "b2_slope": 1.3, "z_b1": 0.8}
+    b1E, b2E, bs2E = fi.eulerian_biases(GrowingToy(), th, 0.8)
+    assert np.isclose(b1E, 2.2) and np.isclose(b2E, 0.4 + 8 / 21 * 1.2) and np.isclose(bs2E, -0.1 - 2 / 7 * 1.2)
+    b1E_z, _, _ = fi.eulerian_biases(GrowingToy(), th, 0.4)
+    assert np.isclose(b1E_z, 2.2 * (1.4 / 1.8) ** (1.0 - 2.0 * np.log(1.4 / 1.8)))
+
+
+def test_the_equilateral_matter_bispectrum_kernel_is_four_sevenths():
+    assert np.isclose(2 * fi._f2(-0.5, 1.0, 1.0), 4 / 7)
+
+
+def test_the_bispectrum_alone_sees_the_quadratic_biases():
+    toy = GrowingToy()
+    fid = {"Omega_m": 0.3, "sigma8": 0.8, "b1": 1.0, "b2": 0.5, "bs2": -0.2, "z_b1": 0.75}
+    params = ["b1", "b2", "bs2"]
+    FP, FB = fi.galaxy_pb_fisher(lambda th: toy, fid, params, survey(2e7), 50.0, s_e=1.0, bias_evolution="none",
+                                 n_k=8, n_chi=2, n_mu=4, n_phi=4, n_kp=40, n_mup=8)
+    for F in (FP, FB):
+        np.testing.assert_allclose(F, F.T)
+    assert FP[0, 0] > 0 and np.allclose(FP[1:], 0) and np.allclose(FP[:, 1:], 0)
+    # with a constant power in real space sum_perm mu_ij (k_i/k_j + k_j/k_i) = -3, so b1 is degenerate with b2, bs2
+    assert np.all(np.linalg.eigvalsh(FB[1:, 1:]) > 0)
+    assert np.linalg.eigvalsh(FB)[0] < 1e-9 * np.abs(FB).max()

@@ -192,7 +192,7 @@ Under `redshift`:
   measured on a mock. `b₂`, `b_{s²}` follow the bent `b₁(a)`. Why: the Abacus LRG bias bends around the
   power law (the "hump" of §7.14), which the power law leaves in `Omega_m`; with the field free the
   curvature costs no width on `Omega_m` and `sigma8` (§7.14). It needs the redshift evolution on the light
-  cone and particles (refused otherwise; montecosmo, on snapshots, has no `b₁(z)`).
+  cone and particles (refused otherwise).
 - **Quadratic and tidal biases follow `b₁`.** `b₂(a)` and `b_{s²}(a)` move with `b₁(a)` along the
   bias relations of quenched galaxies, the LRG-like sample of Shiferaw, Kokron & Wechsler
   (arXiv:2412.06886, Table 1), fitted on the Lagrangian field-level biases of IllustrisTNG and
@@ -651,6 +651,34 @@ The fit is measured on the simulation's true ICs, which real data do not have, s
 has to come from simulations spanning the galaxy–halo connections the data allow (every HUGE LRG is a
 central, §4). Holding the noise does not stop the slide of `sigma8` along `b1`–`sigma8` at order 2 (§7.19).
 
+**Likelihood on the Fourier sphere `|k| < k_N` (`model.gxy_kmax_sphere`).** With the flag, the residual
+whitened per cell, `r = (obs − m)/((1 + s_ed·max(δ_m, −1))·√(n̄S))`, is Gaussian with power
+`P(k) = s_e² + s_ek2·k²` on the Fourier modes `0 < |k| < k_N` of the final grid, `k_N = π/cell`
+(`FourierSphereGaussian`):
+
+```
+−2 ln L = Σ_{0<|k|<k_N} w_k |r_k|² / (N·P(k))  +  f Σ_{0<|k|<k_N} w_k ln P(k)  +  s Σ_survey 2 ln[(1 + s_ed δ_m)√(n̄S)]  + const
+```
+
+with `w_k` the rfft weights (2 off the self-conjugate planes), `N` the number of cells, `f` the survey
+fraction of the cells and `s` the share of modes kept (about one half: the sphere of radius `k_N` in the
+cube of half-side `k_N` is π/6 of it). Cells outside the survey are filled with a fixed draw of the same
+noise (`model._sphere_pad`, one white draw of the final mesh coloured by `√P(k)`, the same for every
+evaluation), so that the residual is stationary over the whole cube and its Fourier modes stay
+independent; the survey cells are what the parameters move. It is the likelihood of
+H. Simon-Onfroy's montecosmo branch `lrg-cutsky` (`white_gauss`), which pads the same way; the variance
+modulation acts there on the variance, `1 + s_ed·δ`, here on the std, the same law to first order. It replaces
+the per-cell Normal over the whole cube for two reasons. The cube corners `k_N < |k| < √3·k_N`, about half
+of the cube's modes, are scales resolved along the diagonals only: a likelihood over them has a `k_max` that
+depends on the direction of `k` relative to the grid, and the scales the bias expansion and the window
+predict worst are those; the sphere keeps an isotropic `k_max = k_N`, which is what a P(k) analysis cuts at.
+And the `k²` term of the noise power, held at its fit to the residual at the true ICs as `s_e` and `s_ed`
+are, takes a scale dependence of the residual power that a white noise can only absorb into the biases;
+freed with the higher-derivative biases, `s_ek2` opens a funnel with `bn2` (montecosmo `lrg-cutsky`
+README). `k = 0` is dropped: the total count is the business of `ngbars` and of the `n̄` imposed on the data.
+`tests/test_fourier_sphere_likelihood.py` checks it against the per-cell Normal when every mode is kept, its
+sampled power and the mode count.
+
 **Survey mask & radial selection from randoms.** For the AbacusLensing LRG mocks (equal-weight
 galaxies and randoms: 100 per galaxy in the ph201 file, 20 usable in ph202's, §7.19), `S` is built from
 the **painted random density**, normalised to unit mean over the occupied cells. The randoms are painted with **the same scheme as the galaxies and as the model** —
@@ -1090,10 +1118,15 @@ and samples `b1` and `b2` directly), and `b1 = (1 + b̃1) sigma8_fid / sigma8 �
 the model. A `factor` site restores
 the configured prior on `b1` and adds the Jacobian `sigma8_fid / sigma8`: the posterior is the one of a
 run sampling `b1`, and runs with and without the key compare directly (`tests/test_model.py`: at one
-physical point the log-densities differ by the Jacobian alone). Only `b1` is scaled (montecosmo's
-`reparam_b2`, `b2` by `sigma8²`, is unused). The key is recorded in `model.yaml`; its default (`false`) is the behaviour of
+physical point the log-densities differ by the Jacobian alone). The key is recorded in `model.yaml`; its default (`false`) is the behaviour of
 the runs before it, whose `b1_` the analysis reads as `b1`. `reparam` needs `sigma8` to give `b1`: the
 analysis passes the fixed latents along.
+`model.b2_sigma8` does the same for `b2` with montecosmo's `reparam_b2` (unused in montecosmo's model): the
+sampled coordinate is `(b2 + 8/21 b1)(sigma8 / sigma8_fid)² − 8/21 b1`, the Eulerian `b2` at `a_fid` scaled by
+`sigma8²` with the physical Lagrangian `b1`, and a second `factor` restores the prior on `b2` with the Jacobian
+`(sigma8_fid / sigma8)²` (at fixed `b1`, so the two keys combine: Jacobian `(sigma8_fid / sigma8)³`). It aims at the
+`sigma8`–`b2` ridge of the galaxy runs, whose slope in the chains is steeper than `sigma8^-2` (§7.19).
+The traces and corner of `analyze_run.py` show `b1_s8`, `b2_s8`: the coordinates the sampler moves.
 
 **Kaiser preconditioning** (`precond: kaiser`/`kaiser_dyn`). The field is sampled in a whitened basis
 with `scale = √(1 + B(k,μ)²·P(k)/noise_eff)`, `transfer = √P(k)/scale`
@@ -1149,6 +1182,11 @@ a previous run and the biases' `loc_fid` at its mean; `Omega_m`, `sigma8` and `b
 sets the Kaiser preconditioner and `b1_sigma8`. A diagonal unit leaves the correlations between scalars
 (`sigma8`–`b2`, `Omega_m`–`b1`); a linear reparametrisation of the scalar block by a measured covariance would
 remove them.
+With `mcmc.overdisp_scalars` = d > 0 the chains start STEP 2 apart: each scalar latent gets, in its sampled
+unit, the offsets of `linspace(−d, d, num_chains)` shuffled over the chains (a fixed permutation per latent,
+seed 1001), so that no chain starts at the same corner of every scalar; the field keeps its STEP 1 state. Why:
+chains that start at one point and drift together look converged by R-hat while they all travel; started
+apart, chains that have not met keep R-hat high (montecosmo `lrg-cutsky`, `overdisp_scalars`, d = 1.5).
 
 **Joint runs.** The conditioning of the joint galaxy+κ posterior is set by how the Born integral
 treats the shells nearest the observer (§2.6, the per-shell multipole cut and `shell_weights`). With
@@ -1163,6 +1201,10 @@ has failed and compute is being wasted (since `Var[E] = O(ε⁶)`, the step is s
 The target falls as the problem gets stiffer: lower for reduced-noise runs (`cmb_noise_scaling`
 below 1) and for finer galaxy grids; each config's comment points to the runs that set it (§7.19 for
 the mesh-100 grid, whose closures hold at the target of its configs).
+
+**Trajectory length.** After the warm-up `run_inference.py` sets L = 0.4 · `mcmc.mclmc.eval_per_ess` / 2 · ε (the
+benchmark's rule), replacing the warm-up's L: the momentum is refreshed every L/ε = 0.2 · `eval_per_ess` steps, 200
+with the default 1000. A resume keeps the L of `sampler_state.pkl`.
 
 **Convergence.** Split R̂ compares halves of each chain with each other; it does not see a drift that
 every chain shares, which is how the mesh-160 galaxy chains failed (§7.19). The traces of the scalars
@@ -1184,7 +1226,7 @@ measures and the conventions that make its output comparable with the model.
 
 | script | what it gives | output |
 |---|---|---|
-| `analyze_run.py` | merged batches, R̂/ESS, corner and traces, the field and κ figures below; runs at the end of every job | `<run>/analysis_burn*/` |
+| `analyze_run.py` | merged batches, R̂/ESS, traces and corner in the coordinates the sampler moves (`b1_s8`, `b2_s8` with `b1_sigma8`, `b2_sigma8`; the residual degeneracies it faces), `corner_physical.png` and the posteriors in the physical parameters, the field and κ figures below; runs at the end of every job | `<run>/analysis_burn*/` |
 | `compare_runs.py` | GetDist triangle of several runs (per-run burn-in, labels) | `--output` |
 | `compare_reconstruction.py` | correlation of the true and sampled ICs in radial shells, per chain, several runs overlaid (§7.1); adds the fixed latents before `reparam` | `figures/results/` |
 | `quick_pk_spectra.py` | 3-D spectra: closure matter `P(k)` against the light-cone-averaged linear theory (`P_lin(k, a=1)` × ⟨`D²`⟩ over the cells), or the Abacus galaxy `P_gg` against the model's at a run's biases (`--bias_run`), shot noise subtracted; bins out to `√3 k_Nyq`, since the corner modes enter the cell likelihood at full weight | `figures/spectra_diagnostic/pk_*` |
@@ -1194,6 +1236,7 @@ measures and the conventions that make its output comparable with the model.
 | `plot_galaxy_ic_test.py` | the paper's `fig:gxy_ic` from the JSONs of `validate_galaxy_from_ic.py` (all cells) and of the Newton minimum (its noise fit): transfer, whitened residual (off the Nyquist planes), b_eff shape against k with the closure band (model + fitted noise), k_N marked | `figures/galaxy_ic_test/fig_gxy_ic.png` |
 | `plot_kappa_ic_test.py` | the paper's `fig:kappa_from_ic` from the `.npz` of `validate_kappa_from_ic.py` with and without the per-shell cut: power, coherence, error power over `N_ℓ`, (C^mm + C^out)/C^tt, each with its expectation dotted, bins of 4 multipoles | `figures/spectra_diagnostic/fig_kappa_ic.png` |
 | `validate_joint_from_ic.py` | the joint model at the true Abacus ICs (Abacus cosmology, the biases of a Newton or profile JSON): C_κg of the AbacusLensing map × LRG catalogue over C_κg of the model's mean κ × model galaxies per ℓ band, cosmic variance cancelling, Gaussian errors with the κ and galaxy errors independent of the model; the mixed crosses (model κ × Abacus galaxies, Abacus κ × model galaxies) say on which side a departure sits. Its galaxy maps are projected from the galaxies at every k, beyond the cube the likelihood holds: above ℓ ≈ 160 that ratio reads the per-shell cut, not the likelihood; the figure (the paper's `fig:joint_ic`) shows both spectra and the ratio, also with the final-grid count meshes projected along each ray, the galaxies the likelihood holds (§7.19) | `figures/joint_ic_test/<config>.{png,json}` |
+| `forward_model_3d.py` | every intermediate array of one evaluation of a run's model (its config, data and selection from `config/truth.npz`) at a prior draw of the field and the scalars at `loc_fid`: latent, δ_L on the init and evolution grids, the particles (q, ψ¹, ψ², bias weight and the share of each operator, Kaiser and FoG shifts) of the Lagrangian layers through the observer and of a lattice sample, the paint-grid galaxy field before and after the FoG counterterm, selection, mean, noise, residual and log-likelihood per cell, the Born κ of each shell before and after its ℓ cut, the κ maps and per-ℓ spectra and χ², the log p terms. The steps between the model's recorded sites are recomputed with `evolve`'s functions and inputs and checked against the trace (`exactness`, 0 in float64). `index.html` in the output folder is the 3D viewer of these files (`python -m http.server` there); full resolution needs a compute node | `figures/forward_model_3d/` |
 | `kappa_stiffness.py` | largest Hessian eigenvalue of −log p in the field (power iteration on reverse-over-reverse Hessian-vector products), its eigenvector's share near the observer, cost and peak memory, per `shell_weights:shell_kmax[:noise]` variant; the MCLMC step size is capped by it | `figures/conditioning/` |
 | `kappa_lattice_template.py` | `measure`: E_z[κ] by antithetic pairs `(κ(z) + κ(−z))/2` on an (`Omega_m`, `sigma8`) list, packed like the likelihood, with the field power, the undisplaced-lattice κ, `N_ℓ` and the out-of-model term at each point's cosmology; `analyse`: S/N, projection of a run's data, Gaussian posterior with and without the template, of the run's data or `RUN:noiseless` (its noiseless map averaged over the noise), `--condition_om` for `sigma8` at given `Omega_m` (§7.15, §7.17) | `data/cache/template/`, `figures/kappa_lattice_template/` |
 | `ic_power_check.py` | P(k) of the published Abacus ICs as loaded against their own input spectrum (CLASS table grown with the header growth), full box and central cube; a loading error is a constant factor in k (§7.17) | `figures/ic_power/` |
@@ -1202,7 +1245,7 @@ measures and the conventions that make its output comparable with the model.
 | `galaxy_bias_regression.py` | linear bias and RSD amplitude of a run's counts against its true ICs per k band and shell (§7.14) | `figures/galaxy_bias_evolution/` |
 | `bench_gradient.py` | time and peak memory of one log-density gradient, particle grid or geometry overridden | stdout |
 | `triplet_numbers.py` | of a galaxies / κ / joint triplet: means, pulls, Mahalanobis, split R̂, the paired κ gain (chain i against chain i, at the joint's length) | `figures/results/*_triplet_numbers.json` |
-| `fisher_cosmo.py` | Fisher on (`Omega_m`, `sigma8`, `b1`, `b∇²`[, `b1_alpha`, `f_NL`]; `bfog` with `gxy_fog`; `b1_curv` and `b1_alpha` with `b1_curv_free`, at the truth or else the config's start) of galaxies, κ and joint at a config's geometry, band, noise and priors; `--resolution_scan` over box and cell; `--mismatch FILE` the first-order shift F⁻¹b from a per-ℓ data/model κ power ratio, `b_a = f_sky Σ (2ℓ+1)/2 tr(C⁻¹∂_aC C⁻¹ΔC)` (§7.10) | `figures/fisher_diagnostic/` |
+| `fisher_forecast.py` | The paper's Fisher of a run config, one definition for every comparison: the run's sampled parameters and priors, its grid, held noise, bias evolution and κ settings, at the truth cosmology and the true-IC Newton biases; galaxies P and P+B, κ, joint (login-node minutes) | `figures/fisher_forecast/` |
 | `density_scan.py` | measured paired gain on σ(`f_NL`) against the Fisher, per density of `scan/density_scan_runs.yaml`; `--noise_table` the gain per `N_ℓ` scaling (§7.2, §7.3) | `figures/results/density_scan.{png,json}` |
 | `compare_linear_power.py` | the model's linear P(k) (and Eisenstein–Hu) against the CLASS spectrum of the Abacus ICs; `--omega_m_scan` the emulator, the former EH × fiducial ratio and EH against CLASS as `Omega_m` moves, from the reference written by `linear_power_class_reference.py` (cosmodesi env, cosmoprimo) (§7.11) | `figures/spectra_diagnostic/linear_power_*` |
 | `plot_cmb_noise_comparison.py` | a run config's `N_ℓ` and `N_ℓ + C_ℓ^out` (its fiducial) with the likelihood band ℓ ≤ 2 nside (`fig:noise`); Planck PR4, ACT DR6, SO baseline `N_ℓ` and their ratio to ACT, same band (thesis) | `figures/spectra_diagnostic/cmb_noise_so.{png,npz}`, `cmb_noise_comparison.png` |
@@ -1298,7 +1341,8 @@ right amplitude but its own fluctuation; the two together bound what is reconstr
   measured spectra over their expectation per ℓ band (over `C_ℓ^out` and `N_ℓ` with galaxies).
 
 **Fisher forecasts** (`desi_cmb_fli.fisher`, tested against closed forms in `tests/test_fisher.py`).
-- *Galaxies, 3-D* (`galaxy_fisher_3d`, `galaxy_fisher_3d_cosmo`): `F_ab = ∫dV ∫k²dk c(k/k_N)/(2(2π)²)
+- *Galaxies, 3-D* (`galaxy_fisher_3d` on `f_NL`, `b1`, `b∇²` at fixed cosmology; the P part of
+  `galaxy_pb_fisher` with the cosmology, below): `F_ab = ∫dV ∫k²dk c(k/k_N)/(2(2π)²)
   ∫dμ ∂_aP ∂_bP/(P + 1/n̄)²`, `P = (b(k, z) + fμ² + b∇∥k²μ²)² P_lin(k, z)`, `b = 1 + b1 − b∇²k² +
   b_φ f_NL/M(k, z)`, `b_φ = 2δ_c b1` (universality, §2.2); volume the full-sky LRG shell, `n̄(χ)` the
   catalogue n(z); `k_min = 2π/V^{1/3}` (halving or doubling it changes σ(`f_NL`) by ×0.7 and ×1.6).
@@ -1308,7 +1352,7 @@ right amplitude but its own fluctuation; the two together bound what is reconstr
   where the spectrum's shape carries `Omega_m`. The Finger-of-God term `b∇∥` (`bnpar`, the velocity
   `bnpar D ∇δ_L` projected on the line of sight adds `bnpar k∥² δ`) is free in the cosmology Fisher,
   with the config's prior; it takes the RSD information on `sigma8` at high k. With `model.gxy_fog`
-  the damping counterterm is free too (`fisher_cosmo.py`), the power times `(1 − bfog k²μ²/2)²` (§2.4). With `b1_alpha`,
+  the damping counterterm is free too, the power times `(1 − bfog k²μ²/2)²` (§2.4). With `b1_alpha`,
   `(1 + b1)(D(z_b1)/D(z))^α`. Left out: `b2`, `b_{s²}` (not in the linear spectrum; |ρ| with `f_NL` ≤
   0.09, §7.3), `b∇∥` in the `f_NL` Fisher, the mask, any shot noise beyond Poisson (§7.8).
 - *κ* (`angular_fisher_cosmo`, `kappa_fisher_increment`): tomographic Limber over ℓ 2 … 2·nside,
@@ -1323,6 +1367,22 @@ right amplitude but its own fluctuation; the two together bound what is reconstr
   κ's incremental information through the galaxies, not a κ-only constraint: κ alone sees `f_NL` only
   through the weak matter φ² channel (§2.2). Cosmology moves z(χ), growth and
   linear power at fixed galaxy distances (no Alcock–Paczynski information, as at the field level).
+- *The reference Fisher* (`scripts/fisher_forecast.py`): every Fisher the paper compares a run with comes from this
+  script and the run's own config, so that the forecast and the run differ only in what is being compared. The free
+  parameters are the run's sampled scalars (the model's latents but `mcmc.fixed_params`) with the config's priors (the
+  model's merged under them, Gaussian of width `scale`); the point is the truth cosmology with the biases of the
+  true-IC Newton fit at the true amplitude (`galaxy_likelihood_profile.py --mode newton`); a held parameter sits at its
+  `loc_fid`, a term the model lacks at zero. Galaxies (`galaxy_pb_fisher`): the light cone above
+  with the model's bias laws (`eulerian_biases`: `b1(z)` with `b1_alpha`, `b1_curv`, `b2(z)` and `b_{s²}(z)` on the
+  quenched relations with `b2_slope`, advected to Eulerian at second order), `b∇²`, `b∇∥` and the damping `bfog` on every
+  leg, noise power `s_e²/n̄` at the held `s_e`; P over log k × μ, the tree-level redshift-space bispectrum over ordered
+  triangles of the cube (each leg weighted by `cube_mode_fraction`) × orientations, Gaussian covariances, no P–B cross
+  covariance. The order-3 biases (one loop in P) and the ngbars (set by each shell's mean count) are outside the
+  n-point model and are listed, not held. κ and joint as above, the out-of-model term as signal when the run takes
+  `cl_out_mode: exact`. There is no field-level Fisher: the Gauss–Newton curvature Schur-complemented over the
+  whitened field (`logs/field_response/fisher_field.py`) is the joint posterior's curvature, not the marginal Fisher —
+  it leaves out the θ-dependence of ½ ln det of the field block; for a transfer parameter a = ∂ln T/∂θ, linear and
+  Gaussian, a mode weighs a² S/(S+N) in it against 2a² (S/(S+N))² in the marginal (`logs/field_response/toy_fisher.py`).
 - *Measured paired gain* (`paired_sigma_ratio`): runs sharing `seed` and warm start pair chain `i`
   with chain `i`; the ratio is the mean over chains of σ_joint/σ_gxy on the second halves at matched
   batches, its error the spread over chains/√n.
@@ -1406,7 +1466,7 @@ its information on `f_NL` passes through the cross-correlation and degrades with
 The density scan's x-axis is therefore the density, not σ_gxy/σ_κ (`density_scan.py`,
 `figures/results/density_scan.png`). Figures: `figures/results/closure_d{0p03,1p00}_gxyVSjoint_fNL_run_…png`.
 
-An external check for `f_NL` (§8 step 5): HalfDome (`/global/cfs/cdirs/cmb/gsharing/halfdome`,
+An external check for `f_NL` (§8 step 6): HalfDome (`/global/cfs/cdirs/cmb/gsharing/halfdome`,
 arXiv:2407.17462) has Gaussian and matched `f_NL` = 20 ICs but no CMB κ (Born-integrate its mass
 sheets).
 
@@ -1551,7 +1611,7 @@ galaxies 0.0092 / 0.0517, κ alone 0.0575 / 0.0391, joint 0.0084 / 0.0162 (gains
 A finer cell gives the galaxies far more and κ a smaller share; the linear galaxy Fisher flatters the
 galaxies more the higher `k_max`. **`f_NL`**: the two-point κ increment (2.84 % at density 1, 4.15 %
 at 0.03) and the 3-D σ(`f_NL`) of §7.3 predate the cube (sphere, no `bnpar`); to recompute with the
-density scan (§8 step 5).
+density scan (§8 step 6).
 
 ### 7.11 Linear power spectrum and background — measured
 
@@ -3281,8 +3341,8 @@ mass of the scalars is 6 to 100 times below their posterior variance: in the dyn
 is the target, and the eigen-directions of the scalar block span sd 0.34–10.3. Their units (`scale_fid`) were 3 to 16
 times narrower than the free-IC posterior (`b3`, `bds2`, `bs3` set at their width at the true ICs, 10–16 times
 below), and they still travelled during the warm-up, so the adaptation learnt short-time fluctuations (§5). With
-ε/√d = 0.116 per coordinate and step and the momentum refreshed every L/ε = 200 steps (L = 200 ε in
-`run_inference.py`, not measured), coordinates of sd ≈ 10 decorrelate over 600–900 steps (`b2` 600, `b3` 860, `bs3`
+ε/√d = 0.116 per coordinate and step and the momentum refreshed every L/ε = 200 steps (L = 200 ε, `eval_per_ess` 1000,
+§5), coordinates of sd ≈ 10 decorrelate over 600–900 steps (`b2` 600, `b3` 860, `bs3`
 710, `sigma8` 260 on top of the drift), against 10 000 steps per chain. Correlations, batches 20–39: `sigma8`–`b2`
 −0.87, `sigma8`–`bnpar` −0.76, `b2`–`bnpar` +0.71, `Omega_m`–`b̃1` +0.96, `b̃1`–`bn2` +0.84, `Omega_m`–`bn2` +0.69;
 `b_n sigma8^n` mix no better than `b_n`. The field is sampled: outside the survey and above the band its power over
@@ -3755,11 +3815,12 @@ rejected at the state after batch 84: log acceptance ratio for a quarter of the 
 0, up / down) and −25 / −50 (chain 3), for the full width −532 to −620, as bad as `sigma8_` alone (−19 / −37,
 −29 / −25; −409 to −476). Along the ridge the
 latent field keeps its power: what moves with `sigma8` is the field's configuration, not its amplitude.
-The trajectory length is not the limit: over batches 40–84 the mean squared displacement of `sigma8_` grows as
+Over batches 40–84 the mean squared displacement of `sigma8_` grows as
 lag^1.3–1.5 up to 20–40 samples (100–200 steps, one L = 200 ε) and saturates by 80 samples at 1.6, against twice
 the marginal variance 4.2 (`Omega_m_` saturates at twice its marginal variance, 2.0, `b2_` at 1.4 of 6.0, `bs2_` at
 1.6 of 7.4); beyond, it grows to 2.5 at 640 samples. Within one L a chain covers its local region, about 40 % of
-the posterior variance of `sigma8`; the rest is a separate, much slower drift of the chains between regions.
+the posterior variance of `sigma8`; the rest is a separate, much slower drift of the chains between regions. A
+longer trajectory does not shorten it (the bench below, L 1000 ε against 200 ε).
 Which field modes move with `sigma8` (state after batch 84, chains 0 and 3): the derivative of the field
 gradient with respect to `sigma8_` (central difference of two gradients), weighted by the field's adapted inverse
 mass (its local width) as the displacement that keeps the field at its conditional optimum, splits by |k| as
@@ -3793,8 +3854,16 @@ Fisher over the cube to its corner, tree-level bispectrum, Gaussian covariance, 
 curvature with the prior at the true ICs, the truth cosmology and the true-IC Newton biases, every latent of
 `abacus_gxyonly_cosmo_box5000_m100_ph202_fog.yaml` free with its prior, the field marginalised by conjugate gradients
 on F z = e_σ8 to a relative residual 7.9 × 10⁻³ in 90 Hessian-vector products of 36 s; CPU jobs 62830392, 62832163,
-`ffisher_abacus_gxyonly_cosmo_box5000_m100_ph202_fog_sigma8_.json`) gives σ(`sigma8`) = 0.0130 at mesh 100, 1.37
-times below P+B; with the field held, 0.0010. The solution's field part lies 47 % at k < 0.03, 32 % at 0.03–0.063,
+`ffisher_abacus_gxyonly_cosmo_box5000_m100_ph202_fog_sigma8_.json`) gives σ(`sigma8`) = 0.0130 at mesh 100; with
+the field held, 0.0010; σ(`Omega_m`) = 0.0050 (84 iterations, relative residual 7.9 × 10⁻³, CPU job 62873062,
+correlation 0.84 with `sigma8`); with the initial modes at k ≥ 0.063 held (montecosmo's k_cut), σ(`sigma8`) = 0.0072
+(CPU job 62873454). These are joint-posterior curvatures, not marginal Fishers (§6): on `Omega_m`, whose information
+sits at k < 0.03 where S ≫ N, it is wider than the P Fisher, as the missing ½ ln det term predicts; they do not compare
+with the n-point Fishers and say nothing yet on information beyond P+B. The reference Fisher of `scripts/fisher_forecast.py` (§6; the run's free parameters and
+priors, the Newton point, the held `s_e` 0.897, 64 k bins: 32, 48, 80 give σ(`sigma8`) 0.0174, 0.0168, 0.0171 for
+P+B, 16 → 32 distance shells and 12 → 16 orientations < 0.2 %; `figures/fisher_forecast/`, CPU job 62873454) at mesh
+100: galaxies P 0.00408 / 0.0215, P+B 0.00316 / 0.0170; κ (nside
+128, SO, out-of-model term as signal) 0.0074 / 0.0065; joint P 0.0030 / 0.0043, P+B 0.0024 / 0.0041. The solution's field part lies 47 % at k < 0.03, 32 % at 0.03–0.063,
 18 % at 0.063–0.094. The three Fishers differ in their parameters (the bispectrum Fisher has no order-3 biases or
 ngbars); the four chains of run 62110210 spread over 0.759–0.815 in `sigma8`.
 
@@ -3808,6 +3877,222 @@ transfers is the large-scale field (k < 0.03 for the three softest). The run's d
 flat in k (median 27–31, 22 above k 0.16), while the variance across the four chains (ddof 1, averaged over the
 modes of a band) is 7.1, 8.5, 7.5 times the band's median mass at k < 0.01, 0.01–0.02, 0.02–0.03, 5.7 and 4.4 to the
 data's Nyquist, 3.6, 2.6, 2.2 and 1.7 above it (`sampler_state.pkl`).
+
+*Holding the initial modes above k 0.063* (`lanczos_soft.py --kcut 0.063`, `fisher_field.py --kcut 0.063`, CPU job
+62873454; chain 0 of run 62110210 after batch 84, the held modes at its state, not removed from the model as
+montecosmo's k_cut does). Fisher metric in the run's mass units, 150 iterations: lowest 0.025, 0.037, 0.053, 0.070, 0.085
+against 0.025, 0.032, 0.041, 0.061, 0.081 with every mode free. The softest direction is the same (field at k < 0.03,
+scalar share < 0.5 %). The `Omega_m`–`b1`–`sigma8` direction with the field (eigenvalue 0.032, scalar share 59 %) and
+the `b2`–`bs2` pair with the field above 0.063 (0.061, 0.081) leave the soft end; the cosmology–bias combination
+returns at 0.070 and 0.085 (scalar share 14 % and 30 %), its width 1.5–1.6 times smaller. The joint-posterior
+curvature of `sigma8` (§6, not a marginal Fisher) goes from 0.0130 to 0.0072 with those modes held.
+
+*A dense scalar mass* (`logs/field_response/scalar_schur.py`, `lanczos_avg.py --dense_scalars`; run 62110210 after
+batch 84). The local Fisher block of the scalars is positive definite (lowest eigenvalue 6.39 in the run's units, chain
+3; the exact Hessian's block 6.43: the negative curvatures of the full Hessian come from the field and cross terms), and
+chain 3's block whitened by chain 0's has eigenvalues 0.80–1.24 (CPU job 62889625): a dense scalar mass transfers
+between states, where the field's soft directions do not. With the scalars whitened by that block and the field by the
+run's diagonal mass, the Fisher metric of chain 0 spans 0.0188–55.9 against 0.0251–299 with the diagonal mass (CPU job
+62888953): the stiff end comes down, the soft end stays (0.019, 0.032, 0.040, 0.051, 0.067), and the softest direction
+is 77 % scalars (`sigma8`, `b1`, one `ngbar`, `bs3`) with the field at k < 0.03. Averaged over chains 0 and 3 in the
+same units (CPU job 62917395), the lowest eigenvalues are 0.0223, 0.0309, 0.0452, 0.0672, 0.0901, 0.119, 0.153, 0.192,
+mostly field at k < 0.03 (scalar share ≤ 23 %), the curvature over ±½ width at chains 1 and 2 1.03–1.34 of the
+eigenvalue: the `sigma8`–`b1`–field direction of one state does not survive the average. A fixed mass, dense on the
+scalars or low-rank on the field, reaches the large-scale field, not the direction along which `sigma8` drifts.
+
+*Mixing of `sigma8` against the grid* (`logs/sigma8_ladder/ladder.py`: every run sampling `sigma8` since 2026-09-08,
+second half, numpyro split R̂ and ESS of four chains). Galaxies alone at a final cell of 93 Mpc/h (mesh 54 at box
+5000, mesh 80 at box 7500), order-2 biases: ESS 74–265, R̂ ≤ 1.03, 530–1400 gradient evaluations per effective
+sample. At mesh 100 with the same order-2 model and none of the later terms (`gxy_fog`, `ngbars`, `b1_sigma8`), run
+60869407: ESS 13, R̂ 1.21, 4.7 × 10³ evaluations per effective sample; mesh 160, run 60318169: ESS 20, R̂ 1.38; the
+order-3 runs at mesh 100: ESS 4–11 (run 62110210: 3.6, 2.4 × 10⁴ evaluations). κ alone mixes at every grid. The joint
+mixes at mesh 54 (`Omega_m` ESS 238–376) and not at mesh 100: run 60869408 `Omega_m` ESS 28, R̂ 1.12; run 62239674
+ESS 35, R̂ 1.17, `b1` and `b2` R̂ 1.19 and 1.23, `sigma8` ESS 121, R̂ 1.08. The mesh-100 closures (jobs 61082500,
+61082501, above) drift as well, two keys of one initial field 0.010–0.018 apart: the slow mixing at mesh 100 is not
+the Abacus misfit.
+
+*The local width of `sigma8` against the grid* (`logs/sigma8_ladder/difficulty.py`, CPU job 62918627). At the closure
+truth of each configuration (data drawn as `run_inference.py` draws them, on the ph201 ICs), the Fisher metric of
+the whole latent vector; conjugate gradients on Hessian-vector products give the variance of `sigma8_` with every
+other latent held (cond), with the field held and the scalars free (field held), and with everything free (marg);
+R = marg / cond splits into a field factor (marg / field held) and a scalar factor (field held / cond). Latent units:
+
+| configuration | cond | field held | marg | R | field factor | scalar factor |
+| --- | --- | --- | --- | --- | --- | --- |
+| mesh 54, order 2 (`abacus_gxyonly_cosmo_box5000.yaml`) | 1.92 × 10⁻⁴ | 0.0502 | 0.851 | 4430 | 17.0 | 261 |
+| same, `Omega_m_` | 4.11 × 10⁻⁵ | 0.00347 | 0.0681 | 1657 | 19.6 | 84.5 |
+| mesh 100, order 2, no `b1_sigma8` | 2.78 × 10⁻⁴ | 0.0244 | 0.433 | 1560 | 17.7 | 88 |
+| mesh 100, order 3 (`closure_gxyonly_abacus_ic_box5000_m100_ph202.yaml`) | 0.00313 | 0.0243 | 0.431 | 137 | 17.7 | 7.8 |
+| same, `Omega_m_` | 0.001868 | 0.0406 | 1.14 | 610 | 28.1 | 21.7 |
+
+The mesh-54 marginal width is 0.046 in `sigma8` (its runs: 0.036–0.054), the mesh-100 order-3 one 0.0125. The field
+factor of `sigma8` is 17–18 at both grids (of `Omega_m` 19.6 and 28.1) and the mesh-100 configurations are no harder locally than mesh 54: the Gaussian
+geometry at the truth does not explain why mesh 54 mixes and mesh 100 does not. The spread of the mesh-100 Abacus
+chains in `sigma8` (about 0.027) is twice this local width, the mesh-54 one 1.17 times.
+
+*Negative curvature at chain states and closure truths* (`logs/sigma8_ladder/negcurv.py`, CPU job 62919946; Lanczos on
+the exact Hessian in the units of the run's diagonal mass, 80 iterations; mesh 54: chain 0 of
+`run_20261012_010223_59702582` and the closure truth of its config; mesh 100: chain 0 of
+`run_20261119_042045_61543513` and the truth of `closure_gxyonly_abacus_ic_box5000_m100_ph202.yaml`). Every point has
+directions of negative curvature, of the same size (second differences of log p at ±½ confirm them): mesh-54 chain
+−0.53, −0.23, −0.04, −0.02, truth −0.52, −0.21, −0.10, −0.05; mesh-100 chain −0.35, −0.33, −0.28, −0.22, −0.11, −0.08,
+truth −0.46, −0.41, −0.39, −0.28, −0.10, −0.06. At mesh 54 they are field in the data's band (k < 0.063) with `b2`,
+`bs2` (scalar share 12–52 %, 92–99 % of the field part at k < 0.063); at mesh 100 64–82 % of the field part lies in
+initial modes above the data's Nyquist (k > 0.063), with a scalar share ≤ 6 % at the truth and 6–41 % (`b3`, `bs3`,
+`bds2`) at the chain state. A non-concave log-density is not what separates the grid that mixes from the one
+that does not.
+
+*A bench for the mixing* (`configs/inference/validation/bench_snapshot_box2600_cell{50,93}.yaml`): a periodic snapshot
+closure at z 0.8 in a 2600 Mpc/h box, RSD along one axis, the order-2 model of run 60869407 (no `b1_sigma8`, Poisson
+noise), the mesh-100 galaxies per cell and grid ratios, the production sampler settings; cell 50 (mesh 52) and 92.9
+(mesh 28). One gradient on an A100 takes 0.078 s and 0.015 s (a Hessian-vector product 0.175 s and 0.031 s;
+build and compilation 3–5 min; job 62921148), a run of 40 batches 26 min and 74 min on one node. Second halves of 40
+batches (`logs/bench/ess_n.py`), gradients per effective sample of `sigma8` / `Omega_m` / `b1` / `b2`:
+
+| run | `sigma8` | `Omega_m` | `b1` | `b2` |
+| --- | --- | --- | --- | --- |
+| bench cell 92.9 (`run_20261209_074421_62921379`) | 854 | 838 | 4670 | 4520 |
+| bench cell 50 (`run_20261209_081301_62921379`) | 7580 | 376 | 9380 | 11 100 |
+| bench cell 92.9, initial field to k 0.15 (`run_20261209_083701_62922887`) | 957 | 1170 | 1310 | 913 |
+| light cone mesh 54 (`run_20261012_010223_59702582`, 181 batches) | 687 | 603 | 793 | 593 |
+| light cone mesh 100 (`run_20261107_043737_60869407`, 60 batches) | 4690 | 439 | 8590 | 7910 |
+
+The bench reproduces the light cone's break: at cell 50 `sigma8` mixes 8.9 times slower than at cell 92.9 (`b1`,
+`b2` 2–2.5 times) while `Omega_m` mixes better, and the cell-50 bench matches mesh 100 parameter by parameter. At cell
+92.9 its biases mix slower than at mesh 54 (the 2600 Mpc/h box constrains `bn2`, `bnpar` weakly: they wander to 150
+and 120, truth −1.7 and −14.6). The initial field
+taken to k 0.15 with the data at cell 92.9 (`init_oversamp` 4.43, 124³ initial modes, 134³ particles: the initial
+grid's spacing is that of mesh 100, 21 Mpc/h) mixes as cell 92.9 does: the modes of the initial field above the data's band do not
+slow `sigma8`; the finer data do.
+The bench at cell 50 with L = 1000 ε (`eval_per_ess` 5000, `bench_snapshot_box2600_cell50_L5.yaml`,
+`run_20261209_093516_62924139`, same seed, step 93 against 96) mixes no faster: `sigma8` 13 600 gradients per
+effective sample, `Omega_m` 326, `b1` 15 800, `b2` 15 700. Both runs leave the warm-up at `sigma8` 0.864–0.869 (truth
+0.811) and relax along the same path per gradient (means over eighths of the 40 batches 0.869, 0.860, 0.843, 0.836,
+0.841, 0.830, 0.820, 0.816 at L = 200 ε; 0.864, 0.855, 0.832, 0.826, 0.842, 0.831, 0.815, 0.820 at 1000 ε; within-chain
+spread 0.03): the trajectory length between momentum refreshes does not set that relaxation. Per dimension the step
+(ε/√d) is the same at both cells (0.076 at 92.9, 0.069 at 50, energy variance 10⁻⁹ in both).
+
+Along the cell-50 chains `sigma8` moves with `b1` and `b2` (correlations −0.91 and −0.87 over batches 20–39) and
+with the field: the latent field of each batch's state, regressed mode by mode on `sigma8` per chain, carries
+40 ± 18 (sampler units, summed over modes) more than the same regression on another chain's `sigma8`, against 7.7
+for the scalars, 36 ± 19 of it in the initial modes above the data's Nyquist (k 0.063–0.15; `logs/bench/field_ridge.py`).
+The runs below do not repeat that share above the Nyquist (no RSD 13 ± 12 of 21 ± 8, `b2` integrated out −4 ± 20 of
+−5 ± 34, `b2` held −31 ± 22 of −24 ± 14); the band k 0.034–0.063, which cell 50 adds to cell 92.9, carries 3.1 ± 2.7,
+3.1 ± 1.0 and 4.2 ± 3.7 in the reference, no-RSD and integrated runs, and 0.1 ± 3.4 with `b2` held.
+Three switches of the cell-50 bench (same seed and data; one node each, jobs 62955835 and 62961849), gradients
+per effective sample over the second half of 40 batches and the posterior of `sigma8` (batches 20–39):
+
+| run | `sigma8` | `Omega_m` | `b1` | `b2` | `sigma8` |
+| --- | --- | --- | --- | --- | --- |
+| reference (`run_20261209_081301_62921379`) | 7580 | 376 | 9380 | 11 100 | 0.827 ± 0.039 |
+| no RSD (`los: null`, `bnpar` held; `run_20261210_040610_62955835`) | 10 100 | 402 | 11 200 | 11 400 | 0.848 ± 0.064 |
+| `b2`, `bs2` held at the truth (`run_20261210_051956_62955835`) | 342 | 390 | 688 | — | 0.842 ± 0.017 |
+| `b2`, `bs2`, `bn2` integrated out (`run_20261210_080922_62961849`) | 10 100 | 290 | 12 700 | 12 600 | 0.827 ± 0.035 |
+
+The integration is exact: the mean counts are affine in `b2`, `bs2`, `bn2` (the bias weights are linear in them and
+the paint is linear in the weights), their priors are Gaussian and the bench's Poisson noise does not depend on them,
+so the likelihood integrates over them in closed form (Elsner et al., arXiv:1906.07143, eq. 2.11), with the templates
+∂mean/∂b by forward-mode differentiation and one draw per sample from their Gaussian conditional (a prototype, kept in
+`logs/bias_marg/`, not in the code). On the CPU, at the true ICs and at chain states of both cells
+(`logs/bench/marg_proto.py`), the mean is affine to 10⁻¹³ and ln L_marg = ln L(b) + ln p(b) − ln p(b | d) holds to
+10⁻⁹ of |ln L| ≈ 5 × 10⁵; a gradient costs 4 % more. At cell 92.9 (`run_20261210_073922_62961849`) it returns the
+reference's posterior (`sigma8` 0.743 ± 0.072 against 0.749 ± 0.067, the `b2` draws 0.85 ± 0.37 against 0.84 ± 0.45).
+Without RSD `sigma8` mixes no faster: the redshift-space channel is not the cause. Holding `b2` and `bs2` mixes `sigma8`
+22 times faster, stationary from the first batch (eighths 0.836–0.844); integrating them out does not. The integrated
+posterior is the reference's (correlation of `sigma8` with `b1` −0.90, with the `b2` draws −0.88), and the chains drift
+along it as before (eighths 0.858 to 0.833). Holding `b2` shortens the ridge (`sigma8` ± 0.017 against ± 0.035): the
+slow direction is the posterior's ridge in `sigma8`, `b1` and the field, along which the field reconfigures, not the
+sampling of `b2`.
+Nor is it the warm-up's landing. The reference resumed at the all-parameter warm-up from the held run's final state
+(field, `sigma8`, `b1`, `bn2`, `bnpar` per chain, `b2` and `bs2` at the truth; `logs/bench/make_release_dir.py`,
+`run_20261211_b2release_cell50`, job 63023534) leaves the warm-up at `sigma8` 0.820–0.845 and drifts along the ridge
+as the reference does: one chain to `sigma8` 0.90 with `b1` 0.88 and `b2` 0.17, another to 0.75 with 1.37 and 0.88
+(batch means), over 10–20 batches; `sigma8` 6020 gradients per effective sample (R̂ 1.44), `b1` 7840, `b2` 9290,
+`Omega_m` 395. The reference's excursions are of the same size and length after its first relaxation.
+A Metropolis move along the ridge that carries the field (`sigma8` stepped; the field and the other parameters
+shifted by the difference of their conditional modes at the two `sigma8`, found by L-BFGS in sampler units;
+`logs/bench/mode_shift.py` on chains 0 and 3 of the reference, CPU) is not accepted: the conditional mode is not
+reached (two optimisations at the same `sigma8` end 400 apart in sampler units, `bnpar`, `bn2` and `b1` moving along
+their flat directions; log acceptance −7 × 10⁵ at a zero step) and the chain states lie 3.2 √d from it, so a mode
+difference does not carry a typical state. Moving the scalars alone along their regression on `sigma8`, the field
+fixed, by a quarter of its width costs −6 and −17 in log acceptance.
+A Gaussian prior on `b2` and `bs2` shortens the ridge and the chains mix. Two cell-50 benches (job 63025372) take
+priors one width above the truth on both (`bench_snapshot_box2600_cell50_prior0p1.yaml`, `_prior0p05.yaml`);
+gradients per effective sample (R̂) over the second half of 40 batches, posteriors over batches 20–39, and the
+same samples reweighted to the same-width prior centred on the truth (`logs/bench/prior_reweight.py`; Kish ESS of
+the weights 1570 and 1430 of 4000):
+
+| prior on `b2`, `bs2` | `sigma8` | `b1` | `b2` | `Omega_m` | `sigma8` | `sigma8`, centred | `Omega_m` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| N(truth + 0.1, 0.1) (`run_20261211_101128_63025372`) | 683 (1.06) | 2040 (1.20) | 3460 (1.25) | 385 | 0.814 ± 0.026 | 0.832 ± 0.027 | 0.3187 ± 0.0079 |
+| N(truth + 0.05, 0.05) (`run_20261211_112329_63025372`) | 438 (1.01) | 808 (1.06) | 583 (1.05) | 368 | 0.825 ± 0.024 | 0.838 ± 0.023 | 0.3182 ± 0.0080 |
+
+At width 0.05 `sigma8` mixes 17 times faster than the reference, `b1` and `b2` 12 and 19 times; σ(`sigma8`) is
+0.024 against 0.017 with `b2`, `bs2` held. A centre one width off moves `sigma8` by −0.018 (−0.67 σ) at width 0.1
+and −0.013 (−0.57 σ) at width 0.05, `Omega_m` by ±0.001 (0.14 σ).
+The mesh-100 ph202 galaxies-alone config takes that prior (`abacus_gxyonly_cosmo_box5000_m100_ph202_fog_b2prior.yaml`,
+job 63038557), centred on the ph201 true-IC Newton fit with the same model (`b2` 0.4706, `bs2` −0.1511; ph202 0.4811,
+−0.1661, i.e. 0.2 and 0.3 widths apart, about the fits' own σ of 0.009). Its Fisher (`scripts/fisher_forecast.py`,
+`figures/fisher_forecast/…_b2prior.json`): σ(`sigma8`) 0.0215 from P (the prior does not enter: `b2`, `bs2` are
+absent from the tree-level P) and 0.0128 from P+B against 0.0170 without the prior; σ(`Omega_m`) 0.0041 and 0.0031,
+unchanged.
+Measured (`run_20261211_204908_63038557`, 40 batches, batches 20–39, `logs/b2prior_run/read_chains.py`): it mixes,
+`sigma8` 556 gradients per effective sample (R̂ 1.11, ESS 72) against 23 794 in run 62110210 without the prior, but
+`sigma8` = 0.8527 ± 0.0125 is 3.3 σ above the truth, `Omega_m` 0.3241 ± 0.0046, `b2` 0.588 ± 0.038 (2.3 prior widths
+above its centre), `bs2` −0.189; `b3`, `bds2`, `bs3` R̂ 1.63–1.65, ESS 4–5. The centre is wrong for a free field: in
+run 62110210, `b2` at `sigma8` within ± 0.005 of the truth is 0.781 ± 0.043 (906 samples, chains 0.76–0.87;
+`logs/b2prior_run/conditional_b2.py`), and its ridge (slope −4.8 in `b2` per unit `sigma8`) gives `b2` 0.58 at
+`sigma8` 0.853, where the prior run sits: the `b2` that fits with the true ICs (0.47) is not the free-IC one.
+Along the chains of run 62110210 (second half) d ln `b2` / d ln `sigma8` is −4.45, −3.50 for the Eulerian
+`b2 + 8/21 b1`, against −2 for a ridge that `b2 sigma8²` would straighten; corr(`sigma8`, `b2`) −0.94, with
+`b2 sigma8²` −0.84, with the Eulerian `b2 sigma8²` −0.78 (the reason `model.b2_sigma8` alone is not expected to
+remove the ridge, §5).
+With the cosmology held at the truth on ph201 (`abacus_gxyonly_box5000_m100_ph201_fog_cosmofixed.yaml`, `b2`, `bs2`
+with wide priors, `run_20261212_101943_63081388`, 20 batches, batches 10–19, `read_chains_cosmofixed.py`): `b2` 0.717
+± 0.033 (chain means 0.70–0.74, R̂ 1.40, ESS 8), `b1` 1.164 ± 0.007 (true-IC 1.16, R̂ 1.02); `bs2` −0.11 with chain
+means −0.06 to −0.18 (R̂ 2.30), `bnpar` and `bfog` correlated close to 1 (R̂ 1.49, 1.48), `bds2` and `bs3` R̂ 2.0 and
+1.7. The free-IC `b2` sits 0.25 above the true-IC one on ph201 too, and with the cosmology held the second- and
+third-order biases and the Finger-of-God pair still mix slowly: part of the slow block does not pass through `sigma8`.
+*One Finger-of-God term at the true ICs* (`galaxy_likelihood_profile.py --mode newton`, `--hold bnpar` or `gxy_fog`
+off, the `_fog` configs otherwise; CPU job 63170659, `logs/fog_test/`). Counts-weighted χ² at the joint minimum in (A,
+biases) against both terms free, and A_min (σ_A 0.0021):
+
+| terms | ph201 Δχ² | ph201 A_min | ph202 Δχ² | ph202 A_min |
+| --- | --- | --- | --- | --- |
+| `bnpar` and `bfog` (`bnpar` 20.4 ± 2.1, `bfog` 18.7 ± 0.9; ph202 15.7, 16.5) | 0 | 1.0021 | 0 | 1.0027 |
+| `bfog` alone | +85.5 | 1.0052 | +44.4 | 1.0049 |
+| `bnpar` alone | +332.1 | 1.0007 | +229.3 | 1.0017 |
+
+At the true field the data hold both terms; `bfog` alone costs less than `bnpar` alone and moves A_min by +0.003
+(1.5 σ_A), `bnpar` alone by −0.001. In the chains the two are correlated 0.95–0.96 along d`bnpar`/d`bfog` = 2.1–2.6
+(runs 63038557 and 63081388, second halves; `logs/fog_test/fog_slope.py`): `bnpar` − 2.3 `bfog` has an sd of 4.4
+against 13–16 for `bnpar`, so the separation the true field gives is not there with the field free.
+*H. Simon-Onfroy's choices at the true ICs* (montecosmo `lrg-cutsky`; `galaxy_likelihood_profile.py --mode newton`
+on variants of the `_fog` configs, `logs/hugo_port/`, CPU jobs 63268365–6 and 63277003–4). With the sphere likelihood
+(§3.1), χ² with the biases at A = 1 against the sphere with every bias of the model free, and A_min:
+
+| variant, mesh 100 | ph201 Δχ² | ph201 A_min | ph202 Δχ² | ph202 A_min |
+| --- | --- | --- | --- | --- |
+| cube likelihood (`_fog` config) | — | 1.0021 ± 0.0021 | — | 1.0027 ± 0.0021 |
+| sphere, noise power fitted (`s_ek2` 11.3, 9.07 (Mpc/h)²) | 0 | 1.0019 ± 0.0034 | 0 | 0.9992 ± 0.0034 |
+| + `bn2` ~ N(0, 1) | −0.4 | 1.0015 | −0.2 | 0.9987 |
+| order 2 (`bn2` 3.8, 3.7; `bnpar` 64, 59) | +2244 | 0.9976 | +2126 | 0.9938 |
+| b1(z) = b1 + b1′[(1+z)² − (1+z_eff)²], b1′ free (0.315, 0.316), no `b1_curv` | +1056 | 1.0029 | +1000 | 1.0004 |
+
+The noise power of the residual on the sphere is s_e² + `s_ek2` k² with `s_ek2` 11.3 (ph201) and 9.07 (ph202)
+(Mpc/h)² at mesh 100, 12.3 and 11.9 at mesh 160 (montecosmo's fit on its HOD: 9.2). The b1(z) law of `lrg-cutsky`
+(with its slope fixed there at 0.2445 from the whole-box HOD) misses the bend that `b1_curv` takes (χ² −1100, §7.14).
+With the sphere weighted by its held noise power (round 2, `gxy_*_w*` configs): A_min 1.0021 ± 0.0031 (ph201) and
+0.9992 ± 0.0030 (ph202); `bnpar` held at 0 (`bfog` alone) Δχ² +43 and +16.5, A_min 1.0056 and 1.0015; with
+`bn2` ~ N(0, 1) as well 1.0044 and 1.0005. At mesh 160 (cell 31.25, the same init, particle and paint grids), A_min
+1.0028 ± 0.0008 (ph201) and 1.0071 ± 0.0008 (ph202) with the cube, 1.0012 ± 0.0012 and 1.0059 ± 0.0012 with the
+sphere, 1.0012 ± 0.0011 and 1.0058 ± 0.0011 weighted: the ph202 excess at mesh 160 is not the cube's corners nor a
+k² noise.
+Fisher of the bench (`logs/bench/fisher_bench.py`: `fisher.galaxy_pb_fisher` on a thin shell at z 0.8 with the box's
+volume and n̄, the bench's free parameters at the truth and its priors; holding `Omega_m`, which the shell's z(χ) moves
+and a snapshot does not, changes σ(`sigma8`) by 5–10 %): σ(`sigma8`) is 0.077 from P and 0.072 from P+B at cell 92.9,
+where the runs give 0.067–0.072 (`Omega_m` 0.020–0.021 against 0.019 and 0.018); 0.037 and 0.026 at cell 50, where no
+run has converged.
 
 ## 8. Remaining steps before the paper
 
@@ -3867,8 +4152,8 @@ the production step and path length before production runs):
    ph202 lands off the truth. **Before the joint** (§7.19, "The ph202 galaxies-alone run read again"): the
    galaxies-alone ph202 run (`run_20261119_042045_61543513`) did not converge: its scalars' units were 3–16
    times narrower than their free-IC posterior and the chains still slid along `sigma8`–`b1`–`b2`–`bnpar`–`b3`
-   at batch 39; the configs now take this run's widths and means (§5). `sigma8` is low by the RSD sector: the
-   posterior keeps the density and weakens the RSD by 2–2.6 %, the fixed-field solution without the damping (V
+   at batch 39; the configs now take this run's widths and means (§5). That run's
+   posterior kept the density and weakened the RSD by 2–2.6 %, the fixed-field solution without the damping (V
    0.956). With the damping, the curvature and the ngbars the fixed-field V0 is 0.9805 (ph202) and 0.991 (ph201)
    with the field amplitude free, but 0.997 and 1.000 ± 0.005 with A held at 1, at Δχ² 3–8 (§7.19, *At the true
    amplitude*): the model's velocities reproduce the galaxies' at the true amplitude, and V0 < 1 is the fixed-field
@@ -3894,8 +4179,31 @@ the production step and path length before production runs):
    1.28, `b2` 0.91 along the same direction (third-order biases R̂ 1.7–2.0): `sigma8` is not converged and sits
    where the run without the ngbars, the damping and the curvature ended (0.789). The joint
    config (`abacus/abacus_joint_so_cosmo_box5000_m100_ph202.yaml`) has the same galaxy model (`gxy_fog`,
-   `b2_slope_free`, `b1_curv_free`, `gxy_ngbar_free` and the same starts and units of the biases); job 62239674
-   (30 h, 40 batches, the whole run in one job: the queue estimate is the same for every wall time) is submitted.
+   `b2_slope_free`, `b1_curv_free`, `gxy_ngbar_free` and the same starts and units of the biases); measured
+   (`run_20261130_092347_62239674`, 40 batches, batches 20–39): `sigma8` 0.8040 ± 0.0042 (R̂ 1.08, ESS 121),
+   `Omega_m` 0.3230 ± 0.0034 (R̂ 1.17, ESS 35), `b1` and `b2` R̂ 1.19 and 1.23: not converged along
+   `Omega_m`–`b1`–`b2`. Convergence at mesh 100 (§7.19, *Mixing of `sigma8` against the grid*): neither the galaxies
+   alone nor the joint mix, at order 2 already, and the mesh-100 closures drift as well; at the truth the local
+   Gaussian width of `sigma8` against its conditional one is no larger than at mesh 54, where the runs mix, and a
+   fixed dense or low-rank mass does not reach the drift. The log-density has negative curvature on both grids
+   (§7.19), and a snapshot bench in a 2600 Mpc/h box reproduces the break in 26–74 min per run: it follows the
+   data's cell (50 against 92.9 Mpc/h), not the initial modes above the data's band, and a trajectory five times
+   longer (`eval_per_ess`, §5) does not shorten it. Without RSD it is as slow; holding `b2` and `bs2` at the truth
+   mixes `sigma8` 22 times faster, integrating them out analytically does not: the posterior's ridge in `sigma8`, `b1`
+   and the field is slow, not the sampling of `b2` nor the warm-up's landing (started from the held run's stationary
+   state, the chains drift along it as before; §7.19). A Metropolis move carrying the field along the ridge is not
+   accepted; a Gaussian prior of width 0.05 on `b2` and `bs2` makes the bench mix (`sigma8` 17 times faster,
+   R̂ 1.01), and a centre one width off moves `sigma8` by −0.57 σ (§7.19). On ph202 at mesh 100 that prior, centred
+   on the true-IC fit, mixes but leaves `sigma8` 3.3 σ high: the free-IC `b2` is not the true-IC one (0.72 against
+   0.47 on ph201 with the cosmology held), so a true-IC calibration cannot centre it, and with the cosmology held
+   `bs2`, the third-order biases and `bnpar`–`bfog` still mix slowly (§7.19). H. Simon-Onfroy's choices of montecosmo
+   `lrg-cutsky` that bear on mixing are in the model (§3.1, §5): the likelihood on the sphere |k| < k_N with the
+   padding outside the survey (`gxy_kmax_sphere`), the k² noise term `s_ek2` held at its true-IC fit, `bn2` ~ N(0, 1),
+   overdispersed starts; his RSD counterterm is our `bnpar` (same velocity term), `bfog` has no counterpart there. At the
+   true ICs they leave A_min at mesh 100 within σ_A and do not remove the ph202 mesh-160 excess (§7.19). Next: the
+   cell-50 bench with these choices, `sigma8` and `Omega_m` free, at order 2 and at order 3, against the reference
+   bench; if they mix, the galaxies-alone ph202 run at mesh 100 with them, and the joint only once the galaxies alone
+   converge; otherwise back to a prior on `b2`, `bs2` centred by free-IC fits.
    Not pursued at mesh 100: the noise level in the linear spectrum (a 1 % error moves `sigma8` by −0.0002), the
    one-point shape of the residual (`shuffle` follows the closure). The prior volume of the biases
    (flat priors on `b_n` at fixed `b_n·sigma8ⁿ` weigh `sigma8^{-n}`, a shift −n σ² of ln `sigma8`: −0.5 % for
@@ -4014,16 +4322,39 @@ the production step and path length before production runs):
    the map is w_ℓ² `C_ℓ^κκ` of the matter in 292.6 < χ < 3750 Mpc/h (source z 1089.28) plus `N_ℓ`;
    `Omega_m` is total matter (one 0.06 eV neutrino inside it) and `sigma8` that of the CDM + baryon
    spectrum (§4). The paper gives the closure comparison as numbers (§6) and `fig:twopt_abacus` (§5).
-5. **`f_NL` (second paper, `fnl_paper/` of the paper repository).** Montecosmo's PNG noise term `s_ep`
+5. **A cut sky (this paper, only once the runs at the chosen grid converge, are unbiased and gain over the reference
+   Fisher, if need be after mesh 160 for the galaxies).** The Abacus HUGE LRGs in the DESI LRG footprint and the
+   AbacusLensing κ in a CMB-lensing footprint, so that the constraints compare with the standard analyses on the same
+   footprint (A. de Mattia's P(k) with its window, C. Payerne's pseudo-C_ℓ) and the data are one step away. In order:
+   a. *Footprints*: the overlap of the DESI LRG footprint with the SO, ACT DR6 and Planck PR4 lensing footprints, and
+      the κ gain of each in `fisher_forecast.py` once it takes a footprint and that footprint's `N_ℓ` (no mask and no
+      PR4 `N_ℓ` in `data/` yet).
+   b. *Galaxies*: a loader option that cuts the full-sky mock and its randoms by a HEALPix mask; the selection (§3.1)
+      and `completeness_min` take it as they took the base-box octant.
+   c. *κ with the cosmology free on a cut sky*: `diagonal` drops the mask coupling and is over-confident there,
+      `pixel_exact` holds its covariance at the fiducial (§3.2). Candidate: the out-of-model map as a latent field,
+      `κ_out = Σ_ℓm √(w_ℓ² C_ℓ^out(θ)) u_ℓm Y_ℓm` with `u` white over the full sky to ℓ = 2·nside; marginalising `u` gives
+      back the present likelihood, so the posterior is the same, and the likelihood keeps only the noise, whose
+      covariance does not follow the cosmology: one eigendecomposition (the `pixel_exact` machinery), exact with
+      `Omega_m`, `sigma8` free. To settle before it is built: per ℓ, `u` non-centred where `w_ℓ² C_ℓ^out ≪ N_ℓ` and
+      centred where it dominates (a non-centred `u` that the data pin moves with θ, a new slow direction like the
+      field's with `sigma8`); the size of the noise eigendecomposition at nside 128 and of its projection held on the
+      GPU (bench); on real data the noise pixel covariance needs a model (anisotropic, from the simulations of the
+      reconstruction). Alternatives: the masked pixels as latent missing data under the full-sky `diagonal` likelihood
+      (no dense matrix; the pixels' content above ℓ = 2·nside needs a prior), a messenger field, a matrix-free
+      likelihood (conjugate gradients and a stochastic log-determinant at each step). Check: a κ-only closure on a cut
+      sky at nside 32, where the dense covariance can be recomputed at each cosmology, against the candidate.
+   d. *Runs*: galaxies alone, κ alone, joint on the cut sky, and the two-point analyses on the same footprints.
+6. **`f_NL` (second paper, `fnl_paper/` of the paper repository).** Montecosmo's PNG noise term `s_ep`
    (std `+ s_ep·φ` next to `s_e`, `s_ed`, §3.1), ported with the `f_NL` latents and kept positive like
    them; the `f_NL` pair (`abacus/abacus_gxyonly.yaml`, `abacus/abacus_joint_Nl1p0.yaml`) and the
    density-scan closures (`scan/`, §7.3) at box 5000 and SO noise (their κ numbers in §7.1–7.3 are ACT,
-   with `chi_min`); the `f_NL` Fisher at the mesh-54 configuration (`fisher_cosmo.py --fnl --b1_alpha`) and that of the density scan (`galaxy_fisher_3d`) with `bnpar`, and the
+   with `chi_min`); the `f_NL` Fisher at the mesh-54 configuration (`fisher_forecast.py`, once `galaxy_pb_fisher` carries `b_φ f_NL/M` in its kernel) and that of the density scan (`galaxy_fisher_3d`) with `bnpar`, and the
    two-point Fisher increment of §7.10, recomputed on the Fourier cube. Configs at box 5000 derive from
    `validation/closure.yaml` (paper geometry, `cl_out_mode: exact`); runs with galaxies need the 80 GB
    nodes (`docs/hpc.md`). An external `f_NL` check on HalfDome (§7.3).
 
-6. **CMB lensing on real data (after this paper; κ alone first).** The model already takes an external mask
+7. **CMB lensing on real data (after this paper; κ alone first).** The model already takes an external mask
    (`cmb_lensing.mask`, combined with the in-box mask), brings a HEALPix map to the projection sphere through the
    projector's kernel (`bilinear_resample_healpix`, §4) and has both likelihoods (§3.2). What is missing, in order,
    each step run only once the previous one has answered, none run yet:
@@ -4064,14 +4395,14 @@ script given: the triangle and the paired gains (06, `compare_runs.py`,
 `triplet_numbers.py`), the field and κ reconstructions (06, `analyze_run.py`, `compare_reconstruction.py`
 and its `_slices.png` for `fig:field_slices`), the κ IC test (02, 05, `validate_kappa_from_ic.py`), the 3-D
 spectra (05, `quick_pk_spectra.py`), the angular spectra (05, `quick_cl_spectra.py`, 20 realisations,
-seed 77), the maps (04, `plot_2D_maps.py`), the Fisher contours (06, `fisher_cosmo.py --b1_alpha`), the
+seed 77), the maps (04, `plot_2D_maps.py`), the Fisher numbers (06, `fisher_forecast.py --config <run config>`), the
 lensing fraction (`plot_lensing_fraction.py`), the two-point comparison (§7.20: `fig:twopt_abacus` 05, `plot_twopt_overlay.py`; `fig:twopt_cl` 05, C. Payerne's figures in `figures/twopt_payerne/`).
 The κ IC test with and without the per-shell cut is one figure (`fig:kappa_from_ic`, 05, cited from 02 for the
 cut; `validate_kappa_from_ic.py --shell_kmax 0 0.1508`), and the joint IC test `fig:joint_ic` (05,
 `validate_joint_from_ic.py`), and the lattice template `fig:lattice` (02,
 `figures/kappa_lattice_template/kappa_template_map_and_spacing.png`, `plot_lattice_template.py`); the tents are given by their formula, without a figure. With no file yet:
 `fig:cosmo` and `fig:triangle` (06: the triangle of `compare_runs.py` with the Fisher
-ellipses of `fisher_cosmo.py` overlaid, after the runs). The noise figure `fig:noise` (03, `cmb_noise_so.png`) and the
+ellipses of `fisher_forecast.py` (its `cov_Om_s8` per level) overlaid, after the runs). The noise figure `fig:noise` (03, `cmb_noise_so.png`) and the
 comparison with Planck PR4 and ACT DR6 (thesis, `cmb_noise_comparison.png`) come from `plot_cmb_noise_comparison.py`;
 the architecture `fig:architecture` (02) is TikZ in the paper repository (`paper/figures/fli_architecture.tex`),
 `docs/figures/fli_architecture.png` rendered from it. Records,
@@ -4132,6 +4463,8 @@ are in §2–§5, measurements in §7.
   montecosmo's `|s_e + s_ed δ_m|` diverged (§3.1); `b₂`, `b_{s²}` following `b₁(a)` along the quenched
   galaxy relations, with the operators' means taken at each particle's `a` (`5589536`, §2.4, §7.19).
 
-Removed from the tree and kept in the git history: the κ configs and figures of the `chi_min` set-up
+Removed from the tree and kept in the git history: `scripts/fisher_cosmo.py` and `fisher.galaxy_fisher_3d_cosmo`,
+the Fisher of §7.1–7.19 before `fisher_forecast.py` (P only, the line of sight as noise or signal, `--resolution_scan`, `--mismatch`; its
+outputs stay in `figures/fisher_diagnostic/`); the κ configs and figures of the `chi_min` set-up
 (`configs/inference/archive/`, suffix `_chimin<value>`) — `git log --diff-filter=D --name-only -- <path>`
 gives the commit, `git show <commit>^:<path>` the file; their code is the tag `pre-shell-cut`.

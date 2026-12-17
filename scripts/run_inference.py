@@ -40,6 +40,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+import numpy as np
 import numpyro
 from blackjax.adaptation.mclmc_adaptation import MCLMCAdaptationState
 from jax import jit, pmap
@@ -531,6 +532,17 @@ if not RESUME_MODE or RESUME_STEP2:
         diagnose_freeze(model, init_params_, fig_dir)
         sys.exit(0)
 
+    # Overdispersed starts: each sampled scalar offset across the chains by a stratified, permuted
+    # value in [-d, d] of its scale_fid, so that a chain that does not move cannot give R-hat ~ 1
+    # (montecosmo, docs/pipeline.md 5)
+    overdisp = float(cfg["mcmc"].get("overdisp_scalars", 0.0))
+    if overdisp > 0 and num_chains > 1:
+        _rng = np.random.default_rng(1001)
+        _offsets = np.linspace(-overdisp, overdisp, num_chains)
+        for _k in sorted(init_params_):
+            if _k != "init_mesh_" and jnp.ndim(init_params_[_k]) == 1:
+                init_params_[_k] = init_params_[_k] + jnp.asarray(_rng.permutation(_offsets), init_params_[_k].dtype)
+        print(f"  Scalar starts overdispersed by +-{overdisp} scale_fid across {num_chains} chains", flush=True)
     print(f"Warming all params ({num_warmup} steps)...", flush=True)
     print(
         f"  Initial scalar params: fiducial (Omega_m={model.loc_fid['Omega_m']:.4f}, "
@@ -582,7 +594,7 @@ if not RESUME_MODE or RESUME_STEP2:
 
 
     # Recalculate L (benchmark approach)
-    eval_per_ess = 1e3
+    eval_per_ess = float(mclmc_cfg.get("eval_per_ess", 1e3))
     recalc_L = float(0.4 * eval_per_ess / 2 * median_ss)
 
     devices = jax.local_devices()[:num_chains]

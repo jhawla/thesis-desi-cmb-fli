@@ -1,0 +1,73 @@
+# Bench switch (pipeline 7.19, mixing of sigma8): the cell-50 bench with b2 and bs2 held at the truth (the
+# non-linear bias channel closed). Same seed and truth as bench_snapshot_box2600_cell50.yaml.
+slurm:
+  job_name: bench_snapshot_box2600_cell50_b2bs2held
+  account: desi
+  qos: interactive  # a few-minute to 2 h bench: interactive GPU node (salloc), as the other tests
+  constraint: gpu
+  nodes: 1
+  gpus: 1
+  time: '02:00:00'
+model:
+  cell_size: 50.0  # mesh 52
+  box_shape: [2600.0, 2600.0, 2600.0]
+  galaxies_enabled: true
+  bias_order: 2
+  b1_sigma8: false
+  gxy_stoch_noise: false
+  bias_evolution: none
+  lightcone: false
+  a_obs: 0.5556  # z 0.8, snapshot; RSD along los (0, 0, 1)
+  curved_sky: false
+  evolution: lpt
+  lpt_order: 2
+  precond: kaiser
+  init_oversamp: 2.4  # the m100 ratios at both cells
+  evol_oversamp: 2.8
+  ptcl_oversamp: 2.8
+  paint_oversamp: 2.6
+  gxy_density: 3.57e-4  # 44.6 galaxies per 50 Mpc/h cell, the m100 survey mean
+  png_type: fNL
+cmb_lensing:
+  enabled: false
+truth_params:
+  Omega_m: 0.315192
+  sigma8: 0.811355
+  fNL: 0.0
+  b1: 1.132233
+  b2: 0.400050
+  bs2: -0.169056
+  bn2: -1.730368
+  bnpar: -14.556336
+latents:
+  b2:
+    loc_fid: 0.400050  # held at the truth (fixed_params)
+  bs2:
+    loc_fid: -0.169056  # held at the truth (fixed_params)
+  Omega_m:
+    loc: 0.315192
+    scale: 0.15
+    loc_fid: 0.315192
+    low: 0.2
+    high: 0.55
+  sigma8:
+    loc: 0.811355
+    scale: 0.15
+    loc_fid: 0.811355
+    low: 0.5
+    high: 1.2
+mcmc:
+  num_warmup: 8192
+  fixed_params: [fNL, b2, bs2]
+  num_samples: 50
+  num_batches: 40
+  num_chains: 4
+  mesh_desired_energy_var: 1.0e-05
+  mclmc:
+    desired_energy_var: 1.0e-09
+    diagonal_preconditioning: true
+    thinning: 5
+observation_mode: closure
+closure_init_from_abacus_ic: false
+closure_geometry_from_abacus: false
+seed: 77

@@ -87,6 +87,8 @@ default_config = {
     "bias_order": 2,  # 2: b1, b2, bs2, bn2 (+ bnpar, b1_alpha); 3: adds b3, bds2, bs3 (docs/pipeline.md 2.4)
     "b1_sigma8": False,  # True: the sampler moves (1 + b1) sigma8 / sigma8_fid instead of b1, same prior
     # on b1 (docs/pipeline.md 5); False: b1 itself, as the runs before this key
+    "b2_sigma8": False,  # True: the sampler moves (b2 + 8/21 b1) (sigma8 / sigma8_fid)^2 - 8/21 b1 instead of
+    # b2 (montecosmo's reparam_b2: Eulerian b2 scaled by sigma8^2), same prior on b2 (docs/pipeline.md 5)
     "bias_evolution": "redshift",  # 'redshift': on the light cone b1 evolves with b1_alpha and b2, bs2
     # follow b1 through the quenched-galaxy relations (bricks.quenched_bias_relation); 'none': constant
     # biases, b1_alpha not sampled (docs/pipeline.md 2.4)
@@ -97,6 +99,9 @@ default_config = {
     "b1_curv_free": False,  # True: the linear bias law (1 + b1)(D_fid/D)^(b1_alpha + b1_curv ln(D_fid/D)),
     # latent b1_curv (False: the power law, b1_curv 0). Needs bias_evolution 'redshift' on the cone
     # (docs/pipeline.md 2.4)
+    "gxy_kmax_sphere": False,  # True: galaxy likelihood on the Fourier modes 0 < |k| < k_N (the cube's
+    # corners left out), noise power s_e^2 + s_ek2 k^2, the cells outside the survey filled with a fixed
+    # draw of that noise; False: the per-cell Gaussian on every mode of the cube (docs/pipeline.md 3.1)
     "b2_slope_free": False,  # True: b2(z) follows b1(z) through b2_slope times the quenched relation's
     # slope (latent b2_slope; False: the relation, slope 1). Needs bias_evolution 'redshift' on the cone
     # (docs/pipeline.md 2.4)
@@ -288,6 +293,18 @@ default_config = {
             "low": 0.0,
             "high": 0.9,
         },
+        "s_ek2": {
+            # (Mpc/h)^2, with gxy_kmax_sphere: the k^2 part of the noise power of the whitened
+            # residual, s_e^2 + s_ek2 k^2 (docs/pipeline.md 3.1)
+            "group": "stoch",
+            "label": "{s}_{\\epsilon k^2}",
+            "loc": 0.0,
+            "scale": 100.0,
+            "loc_fid": 0.0,
+            "scale_fid": 1.0,
+            "low": 0.0,
+            "high": 1000.0,
+        },
         "init_mesh": {
             "group": "init",
             "label": "{\\delta}_L",
@@ -323,6 +340,8 @@ MODEL_CONFIG_KEYS = {
     "bias_evolution",
     "bias_order",
     "b1_sigma8",
+    "b2_sigma8",
+    "gxy_kmax_sphere",
 }
 CMB_CONFIG_KEYS = {
     "enabled",
@@ -430,6 +449,8 @@ def get_model_from_config(config_or_path):
         model_config["gxy_ngbar_free"] = bool(cfg["model"]["gxy_ngbar_free"])
     if "gxy_fog" in cfg["model"]:
         model_config["gxy_fog"] = bool(cfg["model"]["gxy_fog"])
+    if "gxy_kmax_sphere" in cfg["model"]:
+        model_config["gxy_kmax_sphere"] = bool(cfg["model"]["gxy_kmax_sphere"])
     if "b2_slope_free" in cfg["model"]:
         model_config["b2_slope_free"] = bool(cfg["model"]["b2_slope_free"])
     if "b1_curv_free" in cfg["model"]:
@@ -440,6 +461,8 @@ def get_model_from_config(config_or_path):
         model_config["bias_order"] = int(cfg["model"]["bias_order"])
     if "b1_sigma8" in cfg["model"]:
         model_config["b1_sigma8"] = bool(cfg["model"]["b1_sigma8"])
+    if "b2_sigma8" in cfg["model"]:
+        model_config["b2_sigma8"] = bool(cfg["model"]["b2_sigma8"])
     if "png_type" in cfg["model"]:
         png_type = cfg["model"]["png_type"]
         model_config["png_type"] = None if png_type in (None, "None", "none") else str(png_type)
@@ -569,6 +592,62 @@ def get_model_from_config(config_or_path):
     model_instance = FieldLevelModel(**model_config)
 
     return model_instance, model_config
+
+
+def sphere_kmask(mesh_shape, box_shape):
+    """Modes 0 < |k| < k_N of an rfftn grid (k_N the smallest Nyquist of the grid), and the rfft
+    weight of each mode (2 for the half-plane, 1 for the self-conjugate planes)."""
+    kvec = [
+        2 * np.pi * np.fft.fftfreq(n, d=L / n) for n, L in zip(mesh_shape[:-1], box_shape[:-1], strict=True)
+    ] + [2 * np.pi * np.fft.rfftfreq(mesh_shape[-1], d=box_shape[-1] / mesh_shape[-1])]
+    k2 = sum(k**2 for k in np.meshgrid(*kvec, indexing="ij"))
+    k_nyq = np.min(np.pi * np.asarray(mesh_shape) / np.asarray(box_shape))
+    w = np.full(k2.shape, 2.0)
+    w[..., 0] = 1.0
+    if mesh_shape[-1] % 2 == 0:
+        w[..., -1] = 1.0
+    return (k2 > 0) & (k2 < k_nyq**2), w, k2
+
+
+class FourierSphereGaussian(dist.Distribution):
+    """Galaxy counts with the likelihood on the Fourier modes 0 < |k| < k_N (``gxy_kmax_sphere``,
+    docs/pipeline.md 3.1). The residual whitened per cell, ``r = (value - loc) / scale`` on the survey
+    cells (``mask``) and ``pad`` elsewhere, a fixed draw of the stationary noise that keeps the residual
+    stationary, is Gaussian with power ``power`` (rfftn grid) on the kept modes ``kmask``:
+
+        -2 ln L = sum_K w |r_k|^2 / (n power) + f sum_K w ln power + s sum_mask 2 ln scale + const,
+
+    n the number of cells, w the rfft weights, f the survey fraction of the cells, s the share of kept
+    modes. ``sample`` draws ``loc + mask * scale * (power filter of a white noise)`` on every mode."""
+
+    arg_constraints = {"loc": dist.constraints.real}
+    support = dist.constraints.real_vector
+
+    def __init__(self, loc, scale, power, mask, kmask, weights, pad, *, validate_args=None):
+        self.loc, self.scale, self.power = loc, scale, power
+        self.mask, self.kmask, self.weights, self.pad = mask, kmask, weights, pad
+        super().__init__(batch_shape=(), event_shape=jnp.shape(loc), validate_args=validate_args)
+
+    def sample(self, key, sample_shape=()):
+        shape = self.event_shape
+        eps = jr.normal(key, sample_shape + shape)
+        axes = (-3, -2, -1)
+        noise = jnp.fft.irfftn(jnp.fft.rfftn(eps, axes=axes) * jnp.sqrt(self.power), s=shape, axes=axes)
+        return self.loc + jnp.where(self.mask, self.scale * noise, 0.0)
+
+    def log_prob(self, value):
+        n = np.prod(self.event_shape)
+        mask = jnp.asarray(self.mask)
+        r = jnp.where(mask, (value - self.loc) / self.scale, self.pad)
+        rk = jnp.fft.rfftn(r)
+        wk = self.weights * self.kmask
+        power = jnp.where(self.kmask, self.power, 1.0)
+        chi2 = jnp.sum(wk * jnp.abs(rk) ** 2 / power) / n
+        f, share = jnp.sum(mask) / n, jnp.sum(wk) / jnp.sum(self.weights)
+        logdet = f * jnp.sum(wk * jnp.log(power)) + share * jnp.sum(
+            jnp.where(mask, 2 * jnp.log(self.scale), 0.0)
+        )
+        return -0.5 * (chi2 + logdet + share * jnp.sum(mask) * jnp.log(2 * jnp.pi))
 
 
 class Model:
@@ -836,11 +915,13 @@ class FieldLevelModel(Model):
     gxy_stoch_noise: bool = field(default=default_config["gxy_stoch_noise"])
     gxy_ngbar_free: bool = field(default=default_config["gxy_ngbar_free"])
     gxy_fog: bool = field(default=default_config["gxy_fog"])
+    gxy_kmax_sphere: bool = field(default=default_config["gxy_kmax_sphere"])
     b2_slope_free: bool = field(default=default_config["b2_slope_free"])
     b1_curv_free: bool = field(default=default_config["b1_curv_free"])
     bias_evolution: str = field(default=default_config["bias_evolution"])
     bias_order: int = field(default=default_config["bias_order"])
     b1_sigma8: bool = field(default=default_config["b1_sigma8"])
+    b2_sigma8: bool = field(default=default_config["b2_sigma8"])
     n_gxy_shells: int = field(default=0)
     curved_sky: bool = field(default=default_config["curved_sky"])
     los: tuple | None = field(default=default_config["los"])
@@ -885,10 +966,10 @@ class FieldLevelModel(Model):
             )
         if self.bias_order not in (2, 3):
             raise ValueError(f"bias_order must be 2 or 3, got {self.bias_order!r}")
-        if self.b1_sigma8 and (
-            "low" in self.latents.get("b1", {}) or "high" in self.latents.get("b1", {})
-        ):
-            raise ValueError("b1_sigma8 needs an unbounded b1 prior")
+        for key, name in (("b1_sigma8", "b1"), ("b2_sigma8", "b2")):
+            conf = self.latents.get(name, {})
+            if getattr(self, key) and ("low" in conf or "high" in conf):
+                raise ValueError(f"{key} needs an unbounded {name} prior")
         if self.bias_order == 3 and self.evolution == "kaiser":
             raise ValueError(
                 "bias_order 3 weights particles: use evolution 'lpt' or 'nbody', not 'kaiser'."
@@ -919,6 +1000,13 @@ class FieldLevelModel(Model):
 
         self.sim_mesh_shape = np.asarray(self.mesh_shape)
         self.sim_box_shape = np.asarray(self.box_shape)
+        if self.gxy_kmax_sphere:
+            kmask, kw, k2 = sphere_kmask(tuple(int(n) for n in self.mesh_shape), self.box_shape)
+            self._sphere = (jnp.asarray(kmask), jnp.asarray(kw), jnp.asarray(k2))
+            # one fixed white draw, filtered by the noise power, fills the cells outside the survey
+            self._sphere_pad = jnp.asarray(
+                np.random.default_rng(20261215).standard_normal(tuple(int(n) for n in self.mesh_shape))
+            )
 
         if self.cmb_observer_position is not None:
             self.observer_position = np.asarray(self.cmb_observer_position, dtype=float)
@@ -1481,7 +1569,17 @@ class FieldLevelModel(Model):
             if self.b1_sigma8 and "b1" in bias_:
                 b1s = bias_["b1"]
                 bias_["b1"] = self._b1_sigma8(b1s, cosmo["sigma8"])
-                factor("b1_sigma8_jacobian", self._b1_logprior_ratio(bias_["b1"], b1s, cosmo["sigma8"]))
+                factor(
+                    "b1_sigma8_jacobian",
+                    self._logprior_ratio("b1", bias_["b1"], b1s, cosmo["sigma8"], 1),
+                )
+            if self.b2_sigma8 and "b2" in bias_:
+                b2s = bias_["b2"]
+                bias_["b2"] = self._b2_sigma8(b2s, bias_["b1"], cosmo["sigma8"])
+                factor(
+                    "b2_sigma8_jacobian",
+                    self._logprior_ratio("b2", bias_["b2"], b2s, cosmo["sigma8"], 2),
+                )
             bias = {k: deterministic(k, v) for k, v in bias_.items()}
 
         cosmology = get_cosmology(**cosmo)
@@ -1944,10 +2042,29 @@ class FieldLevelModel(Model):
                 mean = self.gxy_count * intens
                 nbar = jnp.maximum(nbar, 1e-10)
                 delta_m = jnp.maximum(jnp.where(nbar > 1e-9, mean / nbar - 1, 0.0), -1.0)
-                gxy_dist = dist.Normal(mean, s_e * (1 + s_ed * delta_m) * (temp * nbar) ** 0.5)
-
-                if getattr(self, "gxy_occ_mask3d", None) is not None:
-                    gxy_dist = gxy_dist.mask(jnp.asarray(self.gxy_occ_mask3d))
+                occ = getattr(self, "gxy_occ_mask3d", None)
+                if self.gxy_kmax_sphere:
+                    # Modes |k| < k_N, noise power s_e^2 + s_ek2 k^2 of the per-cell whitened
+                    # residual; the cells outside the survey hold a fixed draw of that noise
+                    # (docs/pipeline.md 3.1)
+                    kmask, kw, k2 = self._sphere
+                    power = s_e**2 + stoch.get("s_ek2", 0.0) * k2
+                    pad = jnp.fft.irfftn(
+                        jnp.fft.rfftn(self._sphere_pad) * jnp.sqrt(power), s=tuple(mean.shape)
+                    )
+                    gxy_dist = FourierSphereGaussian(
+                        mean,
+                        (1 + s_ed * delta_m) * (temp * nbar) ** 0.5,
+                        power,
+                        jnp.ones(mean.shape, bool) if occ is None else jnp.asarray(occ),
+                        kmask,
+                        kw,
+                        pad,
+                    )
+                else:
+                    gxy_dist = dist.Normal(mean, s_e * (1 + s_ed * delta_m) * (temp * nbar) ** 0.5)
+                    if occ is not None:
+                        gxy_dist = gxy_dist.mask(jnp.asarray(occ))
 
                 obs_mesh = sample("obs", gxy_dist)
             else:
@@ -2137,11 +2254,17 @@ class FieldLevelModel(Model):
             bias = {}
         elif len(bias_) > 0:
             bias_in = dict(bias_)
+            if inv and self.b2_sigma8 and "b2" in bias_:  # with the physical b1
+                bias_in["b2"] = self._b2_sigma8(
+                    bias_["b2"], bias_["b1"], self._sigma8_of(cosmo_), inv=True
+                )
             if self.b1_sigma8 and "b1" in bias_ and inv:
                 bias_in["b1"] = self._b1_sigma8(bias_["b1"], self._sigma8_of(cosmo_), inv=True)
             bias = samp2base(bias_in, self.latents, inv=inv, temp=temp)
             if self.b1_sigma8 and "b1" in bias and not inv:
                 bias["b1"] = self._b1_sigma8(bias["b1"], self._sigma8_of(cosmo))
+            if not inv and self.b2_sigma8 and "b2" in bias:  # with the physical b1
+                bias["b2"] = self._b2_sigma8(bias["b2"], bias["b1"], self._sigma8_of(cosmo))
         else:
             bias = {k: self.loc_fid[k] for k in self.groups["bias"]}
 
@@ -2221,26 +2344,34 @@ class FieldLevelModel(Model):
         ratio = sigma8 / self.loc_fid["sigma8"]
         return (1 + b1) * ratio - 1 if inv else (1 + b1) / ratio - 1
 
+    def _b2_sigma8(self, b2, b1, sigma8, inv=False):
+        """Lagrangian ``b2`` from the sampled ``(b2 + 8/21 b1) (sigma8 / sigma8_fid)^2 - 8/21 b1`` (``inv``:
+        the reverse), with ``b1`` the physical Lagrangian bias: montecosmo's ``reparam_b2``, the Eulerian
+        ``b2`` scaled by ``sigma8^2`` (docs/pipeline.md 5)."""
+        ratio2 = (sigma8 / self.loc_fid["sigma8"]) ** 2
+        b2E = b2 + 8 / 21 * b1
+        return (b2E * ratio2 if inv else b2E / ratio2) - 8 / 21 * b1
+
     @staticmethod
     def _sigma8_of(cosmo):
         if "sigma8" not in cosmo:
             raise ValueError(
-                "b1_sigma8: b1 is sampled with sigma8, which reparam needs (pass the fixed "
-                "latents along, e.g. analyze_run._fixed_latents)"
+                "b1_sigma8, b2_sigma8: the biases are sampled with sigma8, which reparam needs "
+                "(pass the fixed latents along, e.g. analyze_run._fixed_latents)"
             )
         return cosmo["sigma8"]
 
-    def _b1_logprior_ratio(self, b1, b1s, sigma8):
-        """Log-density that turns the prior the sampler puts on the scaled ``b1s`` into the
-        configured prior on ``b1``, with the Jacobian ``sigma8_fid / sigma8``: the posterior is the
-        one of a run sampling ``b1``."""
-        conf = self.latents["b1"]
+    def _logprior_ratio(self, name, x, xs, sigma8, power):
+        """Log-density that turns the prior the sampler puts on the scaled ``xs`` into the
+        configured prior on ``x`` (``b1``, ``b2``), with the Jacobian ``(sigma8_fid / sigma8)^power``
+        (1 for ``b1``, 2 for ``b2`` at fixed ``b1``): the posterior is the one of a run sampling ``x``."""
+        conf = self.latents[name]
         prior = (
             (lambda x: 0.0)
             if conf.get("loc") is None
             else dist.Normal(conf["loc"], conf["scale"]).log_prob
         )
-        return prior(b1) - prior(b1s) - jnp.log(sigma8 / self.loc_fid["sigma8"])
+        return prior(x) - prior(xs) - power * jnp.log(sigma8 / self.loc_fid["sigma8"])
 
     def _sample(self, names: str | list):
         """
@@ -2366,6 +2497,7 @@ class FieldLevelModel(Model):
             or (name == "b1_alpha" and not self.bias_evolves)
             or (name in ("b3", "bds2", "bs3") and self.bias_order < 3)
             or (name == "bfog" and not self.gxy_fog)
+            or (name == "s_ek2" and not self.gxy_kmax_sphere)
             or (name == "b2_slope" and not self.b2_slope_free)
             or (name == "b1_curv" and not self.b1_curv_free)
         )

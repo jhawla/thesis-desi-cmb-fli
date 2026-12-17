@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One model evaluation in 3D</title>
+<meta name="claude:search" content="Interactive 3D walk through one evaluation of a field-level cosmology model: initial field, 2LPT particles, galaxy bias weights, redshift-space distortions, painting on grids, CMB lensing shells and both likelihoods. Each step shows the exact arrays at their native grid resolution, with plane slices, particle clouds, HEALPix maps and spectra. A diagnostic viewer and a talk demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a lab instrument's readout: clinical, exact, quiet; numbers before adjectives.
+IDEA: the evaluation as a stack of grids the data passes through, each shown at its own pixel size.
+PICTURE: the 3D box around the observer, with the arrays of the current step in place.
+COLOUR and TYPE: graphite scene, paper or ink panels; data carry the colour (RdBu, viridis); coral marks the observer. IBM Plex Sans, tabular numbers.
+LAYOUT: step rail on top, scene left, readout right; diagnostics below; Present mode keeps scene + caption.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#f3f2ef,#121417);--panel:light-dark(#ffffff,#1a1d21);--ink:light-dark(#17191c,#e7e5e0);--mute:light-dark(#5f646b,#9aa0a7);--rule:light-dark(#d9d7d2,#2c3036);--acc:#e4572e;--scene:#0b0d10}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+h1{font-size:clamp(26px,3.2vw,40px);line-height:1.05;margin:0;font-weight:600;text-wrap:balance}
+h2{font-size:22px;line-height:1.15;margin:0 0 6px;font-weight:600}
+h3{font-size:16px;margin:18px 0 6px;font-weight:600}
+header{padding:20px max(3vw,16px) 10px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between}
+.sub{color:var(--mute);font-size:14px}
+.rail{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px max(3vw,16px);border-block:1px solid var(--rule)}
+.rail button{scroll-snap-align:start;flex:none}
+button,select{font:inherit;font-size:14px;min-height:40px;padding:6px 12px;border-radius:6px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.main{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:0}
+.sceneBox{position:relative;background:var(--scene);min-height:min(72vh,780px)}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.cap{position:absolute;left:16px;right:16px;bottom:14px;color:#e9e7e2;font-size:15px;pointer-events:none;text-shadow:0 1px 3px #000}
+.cap b{font-size:20px;display:block}
+.legend{position:absolute;right:12px;top:12px;color:#cfd2d6;font-size:13px;background:#0b0d10cc;padding:8px 10px;border-radius:6px;max-width:260px}
+.cbar{height:10px;border-radius:2px;margin:4px 0}
+.panel{background:var(--panel);padding:16px 20px;border-inline-start:1px solid var(--rule);overflow:auto;max-height:min(72vh,780px)}
+.panel p{margin:6px 0}
+.ctrl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}
+.ctrl label{font-size:14px;color:var(--mute)}
+input[type=range]{width:min(320px,100%);accent-color:var(--acc)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{padding:4px 6px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap}
+.slice{position:relative}
+.slice canvas{width:100%;image-rendering:pixelated;display:block;background:var(--scene);border-radius:4px}
+.readout{font-size:13px;color:var(--mute);min-height:20px}
+.fig{position:relative;min-height:220px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.below{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;padding:20px max(3vw,16px) 40px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:14px 16px}
+.ok{color:#2f8f5b}.bad{color:var(--acc)}
+#status{padding:40px max(3vw,16px);font-size:17px}
+body.present header .sub,body.present .panel,body.present .below{display:none}
+body.present .main{grid-template-columns:1fr}
+body.present .sceneBox{min-height:calc(100vh - 140px)}
+body.present .cap{font-size:20px}body.present .cap b{font-size:30px}
+@media(max-width:900px){.main{grid-template-columns:1fr}.panel{max-height:none;border:0}.sceneBox{min-height:60vh}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>One evaluation of the field-level model</h1>
+  <div class="sub" id="sub">Galaxy clustering × CMB lensing: every array of one evaluation, at its own grid.</div></div>
+  <div class="ctrl"><button id="prev" aria-label="Previous step">←</button><button id="next" aria-label="Next step">→</button>
+  <button id="play" aria-pressed="false">Present</button></div>
+</header>
+<nav class="rail" id="rail" aria-label="Steps"></nav>
+<div id="status">Loading the arrays…</div>
+<div class="main" id="main" hidden>
+  <div class="sceneBox"><canvas id="scene"></canvas><div class="legend" id="legend"></div><div class="cap" id="cap"></div></div>
+  <aside class="panel" id="panel"></aside>
+</div>
+<section class="below" id="below" hidden></section>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (x, d = 3) => x == null || !isFinite(x) ? "–" : Math.abs(x) >= 1e4 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(2) : x.toFixed(d);
+let M = null; const BUF = {};
+
+// ---------- data ----------
+const F16 = (() => { const t = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, f = h & 1023;
+    t[h] = e === 0 ? s * f * 2 ** -24 : e === 31 ? (f ? NaN : s * Infinity) : s * (1 + f / 1024) * 2 ** (e - 15); }
+  return t; })();
+const cache = new Map();
+function arr(en) {
+  if (!en) return null;
+  const key = en.file + ":" + en.offset; if (cache.has(key)) return cache.get(key);
+  const b = BUF[en.file], n = en.shape.reduce((a, c) => a * c, 1); let out;
+  if (en.dtype === "float32") out = new Float32Array(b, en.offset, n);
+  else if (en.dtype === "int32") out = new Int32Array(b, en.offset, n);
+  else { const u = new Uint16Array(b, en.offset, n); out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = F16[u[i]]; }
+  cache.set(key, out); return out;
+}
+async function fetchBytes(name, onProgress) {
+  const r = await fetch(name); if (!r.ok) throw new Error(name + ": " + r.status);
+  const total = +r.headers.get("Content-Length") || 0, rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProgress(got, total); }
+  const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out.buffer;
+}
+function cmapRGB(name, t) { const c = M.cmaps[name]; const i = Math.max(0, Math.min(255, Math.round(t * 255))) * 3; return [c[i], c[i + 1], c[i + 2]]; }
+const norm = (v, lo, hi) => (v - lo) / (hi - lo || 1);
+function cbarCSS(name) { const st = []; for (let i = 0; i <= 8; i++) { const [r, g, b] = cmapRGB(name, i / 8); st.push(`rgb(${r},${g},${b}) ${i * 12.5}%`); } return `linear-gradient(90deg,${st.join(",")})`; }
+
+// ---------- scene ----------
+const canvas = $("#scene");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b0d10);
+const camera = new THREE.PerspectiveCamera(38, 1, 5, 1e5); camera.up.set(0, 0, 1);
+const orbit = { r: 9000, th: 1.05, ph: 0.75, auto: false };
+function placeCamera() { const { r, th, ph } = orbit; camera.position.set(r * Math.sin(th) * Math.cos(ph), r * Math.sin(th) * Math.sin(ph), r * Math.cos(th)); camera.lookAt(0, 0, 0); }
+let drag = null;
+canvas.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => { if (!drag) return; orbit.ph -= (e.clientX - drag[0]) * 0.006; orbit.th = Math.max(0.05, Math.min(3.09, orbit.th - (e.clientY - drag[1]) * 0.006)); drag = [e.clientX, e.clientY]; placeCamera(); });
+canvas.addEventListener("pointerup", () => { drag = null; });
+canvas.addEventListener("wheel", e => { e.preventDefault(); orbit.r = Math.max(300, Math.min(30000, orbit.r * Math.exp(e.deltaY * 0.001))); placeCamera(); }, { passive: false });
+function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(canvas);
+
+const G = {}; // groups by name
+function group(name) { if (!G[name]) { G[name] = new THREE.Group(); scene.add(G[name]); } return G[name]; }
+function showOnly(names) { for (const [k, g] of Object.entries(G)) g.visible = names.includes(k); }
+function lineMat(color, opacity = 1) { return new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }); }
+function circle(r, color, opacity, z = 0) { const pts = []; for (let i = 0; i <= 256; i++) { const a = i / 256 * 2 * Math.PI; pts.push(new THREE.Vector3(r * Math.cos(a), r * Math.sin(a), z)); } return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat(color, opacity)); }
+function wireSphere(r, color, opacity) { const g = new THREE.Group(); for (let i = 0; i < 3; i++) { const c = circle(r, color, opacity); if (i === 1) c.rotation.x = Math.PI / 2; if (i === 2) c.rotation.y = Math.PI / 2; g.add(c); } return g; }
+
+function buildGeometry() {
+  const L = M.box[0], f0 = M.fields.delta_L.axis0, lo = f0[0];
+  const gb = group("box");
+  const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(L, L, L)), lineMat(0x8a9099, 0.8));
+  box.position.set(f0[0] + L / 2, f0[1] + L / 2, f0[2] + L / 2); gb.add(box);
+  const obs = new THREE.Mesh(new THREE.SphereGeometry(L * 0.008, 16, 12), new THREE.MeshBasicMaterial({ color: 0xe4572e })); gb.add(obs);
+  const gg = group("gxyShell");
+  const [c0, c1] = M.gxy.chi_range; if (c1 > 0) { gg.add(wireSphere(c0, 0x4fa3d1, 0.7)); gg.add(wireSphere(c1, 0x4fa3d1, 0.7)); }
+  if (M.kappa.r_shells) { const gk = group("kShells"); for (const r of M.kappa.r_shells) gk.add(circle(r, 0xd9a441, 0.45));
+    gk.add(circle(M.kappa.chi_max_model, 0xd9a441, 0.9)); }
+  void lo;
+}
+
+// planes of a field at native resolution
+function planeGroup(name) {
+  const key = "planes:" + name; if (G[key]) return key;
+  const f = M.fields[name], g = group(key), cell = M.grids[f.grid].cell;
+  const axes = [[1, 2], [0, 2], [0, 1]];
+  f.planes.forEach((en, d) => {
+    const [na, nb] = en.shape, v = arr(en), data = new Uint8Array(na * nb * 4), [lo, hi] = f.range;
+    for (let i = 0; i < na * nb; i++) { const x = v[i]; if (!isFinite(x)) { data[i * 4 + 3] = 0; continue; }
+      const [r, gg, b] = cmapRGB(f.cmap, norm(x, lo, hi)); data.set([r, gg, b, 255], i * 4); }
+    const tex = new THREE.DataTexture(data, nb, na, THREE.RGBAFormat); tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.needsUpdate = true;
+    const [A, B] = axes[d], pos = new Float32Array(12), a0 = f.axis0[A] - cell / 2, a1 = f.axis0[A] + (na - 0.5) * cell, b0 = f.axis0[B] - cell / 2, b1 = f.axis0[B] + (nb - 0.5) * cell;
+    const corners = [[a0, b0], [a0, b1], [a1, b1], [a1, b0]], uv = [0, 0, 1, 0, 1, 1, 0, 1];
+    corners.forEach(([a, b], k) => { const p = [0, 0, 0]; p[A] = a; p[B] = b; p[d] = f.plane_coord[d]; pos.set(p, k * 3); });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(uv), 2)); geo.setIndex([0, 1, 2, 0, 2, 3]);
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true })));
+  });
+  return key;
+}
+
+// particles
+const P = {};
+function particleSet(which) {
+  if (P[which]) return P[which];
+  const s = M.particles[which], a = s.arrays, n = s.n, o = { n };
+  for (const k of ["q", "psi1", "psi2", "rsd", "fog", "z", "w"]) o[k] = arr(a[k]);
+  if (!o.q && s.lattice) { const { m, origin, step } = s.lattice; o.q = new Float32Array(n * 3);
+    for (let p = 0; p < n; p++) { const i = Math.floor(p / (m * m)), j = Math.floor(p / m) % m, k = p % m; o.q[3 * p] = origin[0] + i * step; o.q[3 * p + 1] = origin[1] + j * step; o.q[3 * p + 2] = origin[2] + k * step; } }
+  o.terms = {}; if (a.terms) for (const [k, en] of Object.entries(a.terms)) o.terms[k] = arr(en);
+  const geo = new THREE.BufferGeometry(); o.pos = new Float32Array(n * 3); o.col = new Float32Array(n * 3);
+  geo.setAttribute("position", new THREE.BufferAttribute(o.pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(o.col, 3));
+  const spacing = M.grids.evol.cell;
+  o.pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: which === "slab" ? spacing * 0.55 : spacing * 0.9, vertexColors: true, sizeAttenuation: true, transparent: which !== "slab", opacity: which === "slab" ? 1 : 0.25 }));
+  group("pts:" + which).add(o.pts); P[which] = o; return o;
+}
+function setPositions(o, lpt, red) { // lpt, red in [0, 2]
+  const a1 = Math.min(lpt, 1), a2 = Math.max(lpt - 1, 0), r1 = Math.min(red, 1), r2 = Math.max(red - 1, 0), m = state.mag2;
+  for (let i = 0; i < o.n * 3; i++) {
+    let x = o.q[i] + a1 * o.psi1[i] + a2 * m * o.psi2[i];
+    if (o.rsd) x += r1 * o.rsd[i] + r2 * m * o.fog[i];
+    o.pos[i] = x;
+  }
+  o.pts.geometry.attributes.position.needsUpdate = true;
+}
+function setColors(o, mode) {
+  let val, cmap = "viridis", lo, hi; const n = o.n;
+  const vecNorm = v => { const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.hypot(v[3 * i], v[3 * i + 1], v[3 * i + 2]); return out; };
+  if (mode === "z") { val = o.z; } else if (mode === "psi1") { val = vecNorm(o.psi1); cmap = "magma"; } else if (mode === "psi2") { val = vecNorm(o.psi2); cmap = "magma"; }
+  else if (mode === "rsd") { val = vecNorm(o.rsd); cmap = "magma"; } else if (mode === "fog") { val = vecNorm(o.fog); cmap = "magma"; }
+  else if (mode === "w") { val = new Float32Array(n); for (let i = 0; i < n; i++) val[i] = o.w[i] - 1; cmap = "RdBu_r"; }
+  else if (o.terms[mode]) { val = o.terms[mode]; cmap = "RdBu_r"; }
+  else { val = o.z; }
+  const sorted = Float32Array.from(val).filter(isFinite).sort();
+  const q = p => sorted[Math.floor(p * (sorted.length - 1))];
+  if (cmap === "RdBu_r") { const v = Math.max(Math.abs(q(0.005)), Math.abs(q(0.995))); lo = -v; hi = v; } else { lo = q(0.005); hi = q(0.995); }
+  for (let i = 0; i < n; i++) { const [r, g, b] = cmapRGB(cmap, norm(val[i], lo, hi)); o.col[3 * i] = r / 255; o.col[3 * i + 1] = g / 255; o.col[3 * i + 2] = b / 255; }
+  o.pts.geometry.attributes.color.needsUpdate = true;
+  return { cmap, lo, hi, val };
+}
+
+// kappa spheres
+function sphereTex(values, H, W, lo, hi, cmapName) {
+  const data = new Uint8Array(H * W * 4);
+  for (let i = 0; i < H * W; i++) { const [r, g, b] = cmapRGB(cmapName, norm(values[i], lo, hi)); data.set([r, g, b, 255], i * 4); }
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat); tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true; return tex;
+}
+function sphereMesh(r) { // uv: u = phi / 2pi, v = theta / pi (HEALPix theta from +z)
+  const nT = 96, nP = 192, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= nT; j++) for (let i = 0; i <= nP; i++) { const th = j / nT * Math.PI, ph = i / nP * 2 * Math.PI;
+    pos.push(r * Math.sin(th) * Math.cos(ph), r * Math.sin(th) * Math.sin(ph), r * Math.cos(th)); uv.push(i / nP, j / nT); }
+  for (let j = 0; j < nT; j++) for (let i = 0; i < nP; i++) { const a = j * (nP + 1) + i, b = a + nP + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92 }));
+}
+let shellMesh = null, mapSphere = null;
+function showShell(s, kind) {
+  const K = M.kappa, [H, W] = K.tex, nat = state.kRes === "native" && K.shells_cut_native, sfx = nat ? "_native" : "";
+  const all = arr(K[(kind === "cut" ? "shells_cut" : "shells_raw") + sfx]), v = all.subarray(s * H * W, (s + 1) * H * W);
+  const sd = (nat ? K.shell_std_native : K.shell_std)[s][kind === "cut" ? 1 : 0] || 1e-9;
+  if (!shellMesh) { shellMesh = sphereMesh(1); group("kSphere").add(shellMesh); }
+  shellMesh.scale.setScalar(K.r_shells[s]);
+  if (shellMesh.material.map) shellMesh.material.map.dispose();
+  shellMesh.material.map = sphereTex(v, H, W, -3 * sd, 3 * sd, "RdBu_r"); shellMesh.material.needsUpdate = true;
+  return 3 * sd;
+}
+function showMapSphere(name) {
+  const K = M.kappa; if (!K.maps_eq || !K.maps_eq[name]) return null; const [H, W] = K.tex, v = arr(K.maps_eq[name]), sd = K.maps[name].std;
+  if (!mapSphere) { mapSphere = sphereMesh(1); group("kMap").add(mapSphere); }
+  mapSphere.scale.setScalar(K.chi_max_model);
+  if (mapSphere.material.map) mapSphere.material.map.dispose();
+  mapSphere.material.map = sphereTex(v, H, W, -3 * sd, 3 * sd, "RdBu_r"); mapSphere.material.needsUpdate = true; return 3 * sd;
+}
+
+// every cell past a threshold, at its node, for the 3D view (values 8-bit: display only)
+let volLoading = null;
+async function loadVolumes() { if (BUF["volumes.bin"]) return; if (!volLoading) volLoading = fetchBytes("volumes.bin", n => { const r = $("#volinfo"); if (r) r.textContent = `loading the volumes… ${(n / 1e6).toFixed(0)} MB`; }).then(b => { BUF["volumes.bin"] = b; }); await volLoading; }
+function voxelGroup(name, nsig) {
+  const key = `vox:${name}:${nsig}`; if (G[key]) return [key, G[key].userData.n];
+  const f = M.fields[name], en = f.volume, [nx, ny, nz] = en.shape, q = new Uint8Array(BUF["volumes.bin"], en.offset, nx * ny * nz), cell = M.grids[f.grid].cell;
+  const sym = f.cmap === "RdBu_r", sd = f.stats.std, mu = f.stats.mean, val = c => en.lo + (c - 1) / 254 * (en.hi - en.lo);
+  const keep = c => { if (!c) return false; const v = val(c); return sym ? Math.abs(v) > nsig * sd : v > mu + nsig * sd; };
+  let n = 0; for (let i = 0; i < q.length; i++) if (keep(q[i])) n++;
+  const g = group(key); g.userData.n = n; if (n > 4e6) return [key, n];
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3); let p = 0;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) { const c = q[(i * ny + j) * nz + k]; if (!keep(c)) continue;
+    pos[3 * p] = f.axis0[0] + i * cell; pos[3 * p + 1] = f.axis0[1] + j * cell; pos[3 * p + 2] = f.axis0[2] + k * cell;
+    const [r, gg, b] = cmapRGB(f.cmap, norm(val(c), f.range[0], f.range[1])); col[3 * p] = r / 255; col[3 * p + 1] = gg / 255; col[3 * p + 2] = b / 255; p++; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  g.add(new THREE.Points(geo, new THREE.PointsMaterial({ size: cell * 0.85, vertexColors: true, sizeAttenuation: true }))); return [key, n];
+}
+
+// ---------- 2D panels ----------
+function sliceView(el, name, d) {
+  const f = M.fields[name], en = f.planes[d], [na, nb] = en.shape, v = arr(en), [lo, hi] = f.range;
+  const c = document.createElement("canvas"); c.width = nb; c.height = na; const ctx = c.getContext("2d"), img = ctx.createImageData(nb, na);
+  for (let a = 0; a < na; a++) for (let b = 0; b < nb; b++) { const x = v[a * nb + b], o = ((na - 1 - a) * nb + b) * 4;
+    if (!isFinite(x)) { img.data.set([60, 63, 68, 255], o); continue; } const [r, g, bb] = cmapRGB(f.cmap, norm(x, lo, hi)); img.data.set([r, g, bb, 255], o); }
+  ctx.putImageData(img, 0, 0);
+  const axes = [["y", "z"], ["x", "z"], ["x", "y"]][d], cell = M.grids[f.grid].cell, A = [[1, 2], [0, 2], [0, 1]][d];
+  const ro = document.createElement("div"); ro.className = "readout"; ro.textContent = `vertical ${axes[0]}, horizontal ${axes[1]}; hover for values`;
+  c.addEventListener("pointermove", e => { const r = c.getBoundingClientRect(); const b = Math.floor((e.clientX - r.left) / r.width * nb), a = na - 1 - Math.floor((e.clientY - r.top) / r.height * na);
+    if (a < 0 || b < 0 || a >= na || b >= nb) return; const x = v[a * nb + b];
+    ro.textContent = `${axes[0]} = ${fmt(f.axis0[A[0]] + a * cell, 0)}, ${axes[1]} = ${fmt(f.axis0[A[1]] + b * cell, 0)} Mpc/h: ${fmt(x, 4)} ${f.unit || ""}`; });
+  const wrap = document.createElement("div"); wrap.className = "slice"; wrap.append(c, ro); el.replaceChildren(wrap);
+}
+function mollView(el, name) {
+  const K = M.kappa, idx = arr(K.moll), v = arr(K.maps[name]), [H, W] = K.moll.shape, sd = K.maps[name].std;
+  const c = document.createElement("canvas"); c.width = W; c.height = H; const ctx = c.getContext("2d"), img = ctx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) { const p = idx[i]; if (p < 0) { img.data.set([0, 0, 0, 0], i * 4); continue; } const [r, g, b] = cmapRGB("RdBu_r", norm(v[p], -3 * sd, 3 * sd)); img.data.set([r, g, b, 255], i * 4); }
+  // healpy's projmap rows run from the south (row 0) up: draw north up
+  const flip = ctx.createImageData(W, H); for (let r = 0; r < H; r++) flip.data.set(img.data.subarray(r * W * 4, (r + 1) * W * 4), (H - 1 - r) * W * 4);
+  ctx.putImageData(flip, 0, 0); c.style.background = "transparent";
+  const ro = document.createElement("div"); ro.className = "readout"; ro.textContent = `HEALPix nside ${K.nside_proj}, every pixel, ${name.endsWith("_native") ? "the projection as scattered (all multipoles)" : `a_ℓm to ℓ = ${K.lmax}: what the likelihood reads`}; colour ±3σ (σ = ${fmt(sd, 5)})`;
+  const wrap = document.createElement("div"); wrap.className = "slice"; wrap.append(c, ro); el.replaceChildren(wrap);
+}
+function lineChart(el, series, o) {
+  el.innerHTML = '<svg role="img"></svg>'; const s = el.firstChild;
+  const draw = () => { const W = s.clientWidth, H = s.clientHeight; if (!W) return; const m = { l: 56, r: 10, t: 10, b: 38 };
+    const tx = o.logx ? Math.log10 : x => x, ty = o.logy ? Math.log10 : y => y; let xs = [], ys = [];
+    for (const se of series) se.x.forEach((x, i) => { const y = se.y[i]; if (isFinite(x) && isFinite(y) && (!o.logx || x > 0) && (!o.logy || y > 0)) { xs.push(tx(x)); ys.push(ty(y)); } });
+    if (!xs.length) return; let [x0, x1] = [Math.min(...xs), Math.max(...xs)], [y0, y1] = [Math.min(...ys), Math.max(...ys)]; if (o.ylim) [y0, y1] = o.ylim.map(ty); const pad = (y1 - y0) * 0.05 || 1; y0 -= pad; y1 += pad;
+    const X = x => m.l + (tx(x) - x0) / (x1 - x0 || 1) * (W - m.l - m.r), Y = y => H - m.b - (ty(y) - y0) / (y1 - y0 || 1) * (H - m.t - m.b);
+    let h = `<rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="none" stroke="currentColor" stroke-opacity=".25"/>`;
+    const ticks = (a, b, log) => { const out = []; if (log) { for (let e = Math.floor(a); e <= Math.ceil(b); e++) if (e >= a && e <= b) out.push(10 ** e); } else { const st = 10 ** Math.floor(Math.log10((b - a) / 4 || 1)), k = Math.ceil(a / st); for (let i = k; i * st <= b; i += Math.max(1, Math.round((b - a) / st / 5))) out.push(i * st); } return out; };
+    if (W > 300) { for (const t of ticks(x0, x1, o.logx)) h += `<text x="${X(t)}" y="${H - m.b + 15}" font-size="12" text-anchor="middle" fill="currentColor">${o.logx ? t.toExponential(0) : +t.toPrecision(3)}</text>`;
+      for (const t of ticks(y0, y1, o.logy)) h += `<text x="${m.l - 5}" y="${Y(t) + 4}" font-size="12" text-anchor="end" fill="currentColor">${o.logy ? t.toExponential(0) : +t.toPrecision(3)}</text>`; }
+    h += `<text x="${(W + m.l) / 2}" y="${H - 4}" font-size="13" text-anchor="middle" fill="currentColor">${esc(o.xlabel)}</text>`;
+    h += `<text transform="translate(13 ${(H - m.b + m.t) / 2}) rotate(-90)" font-size="13" text-anchor="middle" fill="currentColor">${esc(o.ylabel)}</text>`;
+    if (o.hline != null) h += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(o.hline)}" y2="${Y(o.hline)}" stroke="currentColor" stroke-opacity=".4" stroke-dasharray="4 4"/>`;
+    let ly = m.t + 14;
+    for (const se of series) { const pts = se.x.map((x, i) => [x, se.y[i]]).filter(([x, y]) => isFinite(x) && isFinite(y) && (!o.logx || x > 0) && (!o.logy || y > 0) && ty(y) >= y0 && ty(y) <= y1);
+      h += `<polyline fill="none" stroke="${se.color}" stroke-width="${se.w || 1.6}" ${se.dash ? `stroke-dasharray="${se.dash}"` : ""} points="${pts.map(([x, y]) => X(x).toFixed(1) + "," + Y(y).toFixed(1)).join(" ")}"/>`;
+      h += `<text x="${W - m.r - 6}" y="${ly}" font-size="12" text-anchor="end" fill="${se.color}">${esc(se.label)}</text>`; ly += 15; }
+    s.innerHTML = h; };
+  const ro = new ResizeObserver(draw); ro.observe(s); draw();
+}
+function legend(title, cmap, lo, hi, unit = "") {
+  $("#legend").innerHTML = `<div>${esc(title)}</div><div class="cbar" style="background:${cbarCSS(cmap)}"></div><div style="display:flex;justify-content:space-between"><span>${fmt(lo)}</span><span>${esc(unit)}</span><span>${fmt(hi)}</span></div>`;
+}
+
+// ---------- steps ----------
+const state = { kRes: "band", view: "planes", nsig: 2, step: 0, lpt: 2, red: 0, mag2: 1, color: "z", plane: 2, field: null, shell: 0, shellKind: "cut", map: "kappa_mean" };
+const g = () => M.grids;
+const gridLine = k => { const x = g()[k]; return `${x.shape[0]}³ cells of ${fmt(x.cell, 1)} Mpc/h, k<sub>N</sub> = ${fmt(x.k_nyquist, 3)} h/Mpc`; };
+const P0 = () => M.params;
+function steps() {
+  const K = M.kappa, gx = M.gxy, pr = P0(), ps = M.particles.stats, haveG = gx.n_cells_used > 0, haveK = !!K.r_shells;
+  const S = [];
+  S.push({ id: "geometry", title: "The box and the observer", cap: "5000 Mpc/h box, observer at its centre",
+    body: () => `<p>Box ${M.box[0]} Mpc/h, observer (coral) at its centre. ${haveG ? `Galaxies: the LRG light cone between χ = ${fmt(gx.chi_range[0], 0)} and ${fmt(gx.chi_range[1], 0)} Mpc/h (blue spheres).` : ""} ${haveK ? `CMB lensing: ${K.r_shells.length} radial shells from χ = ${fmt(K.r_shells[0] - K.d_r, 0)} to the box edge at ${fmt(K.chi_max_model, 0)} Mpc/h (gold circles, ${K.shell_weights} weights); the line of sight beyond, to ${fmt(K.chi_high_z_max, 0)} Mpc/h and to the CMB, enters as a variance C<sub>ℓ</sub><sup>out</sup> and a gain.` : ""}</p>
+      <h3>Grids of one evaluation</h3>${gridTable()}`,
+    scene: () => { showOnly(["box", "gxyShell", "kShells"]); $("#legend").innerHTML = ""; } });
+  S.push({ id: "latent", title: "What the sampler moves", field: ["latent"], cap: `${g().init.shape[0]}³ numbers: the field's Fourier modes in the sampler's units`,
+    body: () => `<p>MCLMC moves ${g().init.shape.reduce((a, b) => a * b)} real numbers: the Hermitian Fourier modes of the initial field packed into a real ${g().init.shape[0]}³ array, in units where the Kaiser preconditioner makes the posterior roughly white (prior std per mode: the Kaiser scale). Placed in the box by array index only: <b>not a map</b>. Drawn here from the prior (seed ${M.seed}).</p>` });
+  S.push({ id: "linear", title: "Linear density field δ_L", field: ["delta_L"], cap: `δ_L at a = 1 on ${g().init.shape[0]}³ (${fmt(g().init.cell, 1)} Mpc/h)`,
+    body: () => `<p>δ<sub>L</sub>(k) = latent(k) · √P<sub>lin</sub>(k) / scale(k): the linear density at a = 1, on the init grid (${gridLine("init")}). P<sub>lin</sub>: the ACE emulator's P<sub>cb</sub>, normalised to σ<sub>8</sub> = ${fmt(pr.sigma8, 4)}, Ω<sub>m</sub> = ${fmt(pr.Omega_m, 4)}.</p><div class="fig" id="pkfig"></div>`,
+    after: () => lineChart($("#pkfig"), [{ x: M.pk_linear.k, y: M.pk_linear.measured, label: "this δ_L", color: "#4fa3d1" }, { x: M.pk_linear.k, y: M.pk_linear.theory, label: "model P_lin(k)", color: "#e4572e", dash: "5 4" }], { logx: true, logy: true, xlabel: "k [h/Mpc]", ylabel: "P(k) [(Mpc/h)³]" }) });
+  S.push({ id: "padded", title: "Onto the evolution grid", field: ["delta_L_evol"], cap: `the same modes, Fourier-padded onto ${g().evol.shape[0]}³`,
+    body: () => `<p>The field is zero-padded in Fourier space onto the evolution grid (${gridLine("evol")}): no new modes, a finer sampling, so that the products of 2LPT and of the bias operators do not alias into the band. f<sub>NL</sub> is held at ${fmt(pr.fNL ?? 0, 1)} (add_png is then the identity).</p><h3>Fourier support of each grid</h3>${fourierSVG()}` });
+  S.push({ id: "lattice", title: "Particles on the Lagrangian lattice", parts: "lattice", cap: `${(M.particles.n_total / 1e6).toFixed(2)} million particles, one per evolution cell, each at its own a(χ)`,
+    body: () => `<p>${M.particles.n_total.toLocaleString("en")} particles (${g().evol.shape[0]}³, spacing ${fmt(g().evol.cell, 1)} Mpc/h). On the light cone each particle has the scale factor of its own distance to the observer, a(χ(q)); colour: its redshift. Shown: every particle of the ${M.particles.slab_layers_z.length} Lagrangian layers nearest the observer's plane (${M.particles.slab.n.toLocaleString("en")} particles), and one in ${M.particles.stride}³ of the whole box (${M.particles.box.n.toLocaleString("en")}, faint). All ${(M.particles.n_total / 1e6).toFixed(1)} million would be an opaque cube and a ~0.5 GB load in a browser; the slab shows the inside.</p>` });
+  S.push({ id: "lpt", title: "2LPT displacement", parts: "lpt", cap: "x = q + ψ¹ + ψ², each at the particle's own growth",
+    body: () => `<p>x = q + ψ<sup>1</sup> + ψ<sup>2</sup>: ψ<sup>1</sup> linear in δ<sub>L</sub> (Zel'dovich), ψ<sup>2</sup> quadratic (second order), with the growth of each particle's a. rms |ψ<sup>1</sup>| = ${fmt(ps.psi1_rms, 2)} Mpc/h, rms |ψ<sup>2</sup>| = ${fmt(ps.psi2_rms, 2)} Mpc/h. The slider steps q → q + ψ<sup>1</sup> → q + ψ<sup>1</sup> + ψ<sup>2</sup> (straight lines between exact end points).</p>` });
+  S.push({ id: "matter", title: "Matter on the final grid (diagnostic)", field: ["matter"], cap: "the particles painted on the final grid: not used by any likelihood",
+    body: () => `<p>The particles painted on the final grid (${gridLine("final")}), shown as δ<sub>m</sub>. This mesh is a diagnostic: no likelihood reads it. The κ likelihood integrates the particles themselves.</p>` });
+  if (haveK) {
+    S.push({ id: "shells", title: "Born approximation: the particles onto shells", shells: true, cap: "the same particles, radially onto shells, onto HEALPix: κ = Σ W(χ) Δχ δ_shell",
+      body: () => `<p>The same particles, in real space, spread radially onto ${K.r_shells.length} shells of Δχ = ${fmt(K.d_r, 1)} Mpc/h (${K.shell_weights} tents, apex to apex) and scattered onto HEALPix nside ${K.nside_proj} (twice the map's nside ${K.nside}: anti-aliasing). Each shell gives (ρ/ρ̄ − 1) Δχ W<sub>κ</sub>(χ). Near shells are low-passed above their ℓ<sub>cut</sub>: the field does not resolve those scales there, and the removed power goes into C<sub>ℓ</sub><sup>out</sup>.</p>
+<div class="ctrl"><button id="kband" aria-pressed="${state.kRes !== "native"}">ℓ ≤ ${K.lmax}: what the likelihood reads</button><button id="knat" aria-pressed="${state.kRes === "native"}">native projection, nside ${K.nside_proj}</button></div>
+        <div class="ctrl"><label for="shell">Shell</label><input id="shell" type="range" min="0" max="${K.r_shells.length - 1}" value="${state.shell}"><span id="shellInfo"></span></div>
+        <div class="ctrl"><button id="kraw" aria-pressed="${state.shellKind === "raw"}">as scattered</button><button id="kcut" aria-pressed="${state.shellKind === "cut"}">after the ℓ cut</button></div>
+        <div class="fig" id="shellfig"></div><p class="sub">The native projection holds every multipole of the scatter. Along the lattice planes through the observer (the three coordinate great circles and their diagonals) the particle lattice, seen edge-on, draws seams: the pixel-scale part of the lattice template (pipeline 2.6, 7.15). The likelihood reads the a<sub>ℓm</sub> to ℓ = ${K.lmax} only, where the template is not detected at this particle spacing (S/N 0.23 over ℓ 2–256, 32 antithetic pairs).</p>`,
+      after: () => { const r = K.r_shells, nat = state.kRes === "native" && K.shell_std_native, sd = nat ? K.shell_std_native : K.shell_std;
+        lineChart($("#shellfig"), [{ x: r, y: sd.map(x => x[0]), label: "std as scattered", color: "#8a9099" }, { x: r, y: sd.map(x => x[1]), label: "std after the ℓ cut", color: "#d9a441" }], { logy: true, xlabel: "shell χ [Mpc/h]", ylabel: nat ? "pixel std, native projection" : `pixel std, ℓ ≤ ${K.lmax}` });
+        kResButtons();
+        const upd = () => { const v = showShell(state.shell, state.shellKind); $("#shellInfo").textContent = `χ = ${fmt(r[state.shell], 0)} Mpc/h, z = ${fmt(K.z_shells[state.shell], 3)}, ℓ_cut ${K.taper_lmax[state.shell] >= K.lmax ? "none" : K.taper_lmax[state.shell]}`; legend(`κ of shell ${state.shell + 1} (${state.shellKind === "cut" ? "after the cut" : "as scattered"})`, "RdBu_r", -v, v); };
+        $("#shell").oninput = e => { state.shell = +e.target.value; upd(); };
+        $("#kraw").onclick = () => { state.shellKind = "raw"; render(); }; $("#kcut").onclick = () => { state.shellKind = "cut"; render(); }; upd(); } });
+    S.push({ id: "kappa", title: "κ and its likelihood", kmap: true, cap: "κ: Gaussian on a_ℓm, variance N_ℓ + C_ℓ^out",
+      body: () => `<p>κ = Σ shells; the likelihood's mean adds each shell's out-of-model gain. Likelihood: one Gaussian per a<sub>ℓm</sub>, 2 ≤ ℓ ≤ ${K.lmax}, variance N<sub>ℓ</sub> (Simons Observatory) + C<sub>ℓ</sub><sup>out</sup>(Ω<sub>m</sub>, σ<sub>8</sub>). log L<sub>κ</sub> = ${fmt(M.loglik.kappa, 1)}.</p>
+        <div class="ctrl">${["kappa_pred", "kappa_mean", "kappa_obs", "kappa_resid"].map(k => `<button data-map="${k}" aria-pressed="${state.map === k}">${{ kappa_pred: "model κ", kappa_mean: "likelihood mean", kappa_obs: "observed κ", kappa_resid: "observed − mean" }[k]}</button>`).join("")}</div>
+<div class="ctrl"><button id="kband" aria-pressed="${state.kRes !== "native"}">ℓ ≤ ${K.lmax}: what the likelihood reads</button><button id="knat" aria-pressed="${state.kRes === "native"}">native projection, nside ${K.nside_proj}</button></div>
+        <div id="moll"></div><p class="sub">The native projection holds every multipole of the scatter. Along the lattice planes through the observer (the three coordinate great circles and their diagonals) the particle lattice, seen edge-on, draws seams: the pixel-scale part of the lattice template (pipeline 2.6, 7.15). The likelihood reads the a<sub>ℓm</sub> to ℓ = ${K.lmax} only, where the template is not detected at this particle spacing (S/N 0.23 over ℓ 2–256, 32 antithetic pairs).</p><div class="fig" id="clfig"></div><div class="fig" id="chifig"></div>`,
+      after: () => { kResButtons(); const mk = state.map + (state.kRes === "native" && K.maps[state.map + "_native"] ? "_native" : ""); mollView($("#moll"), mk); document.querySelectorAll("[data-map]").forEach(b => b.onclick = () => { state.map = b.dataset.map; render(); });
+        const v = showMapSphere(mk); if (v) legend(`${mk} on the sphere χ = ${fmt(K.chi_max_model, 0)}`, "RdBu_r", -v, v);
+        const l = K.ell.slice(2), sl = a => a.slice(2);
+        const ser = [{ x: l, y: sl(K.cl_obs), label: "observed", color: "#8a9099" }, { x: l, y: sl(K.cl_mean), label: "model mean", color: "#4fa3d1" }, { x: l, y: sl(K.nell), label: "N_ℓ", color: "#e4572e", dash: "5 4" }, { x: l, y: sl(K.cl_var), label: "likelihood variance", color: "#d9a441" }];
+        if (K.cl_out) ser.push({ x: l, y: sl(K.cl_out), label: "C_ℓ^out", color: "#9b6dd6", dash: "2 3" });
+        lineChart($("#clfig"), ser, { logx: true, logy: true, xlabel: "ℓ", ylabel: "C_ℓ (per-mode power)" });
+        lineChart($("#chifig"), [{ x: l, y: sl(K.chi2_l), label: "χ² per mode", color: "#4fa3d1" }], { logx: true, xlabel: "ℓ", ylabel: "mean ((obs − mean)/σ)²", hline: 1 }); } });
+  }
+  if (haveG) {
+    S.push({ id: "bias", title: "Galaxy bias: a weight per particle", parts: "bias", cap: "w = 1 + b₁δ + b₂(δ² − ⟨δ²⟩)/2 + b_s²s² + b_∇²∇²δ + third order",
+      body: () => `<p>w = 1 + b<sub>1</sub>(a)δ + b<sub>2</sub>(a)(δ² − ⟨δ²⟩)/2 + b<sub>s²</sub>(a)(s² − ⟨s²⟩) + b<sub>∇²</sub>∇²δ${M.gxy.bias_order >= 3 ? " + b<sub>3</sub>(δ³ − 3⟨δ²⟩δ)/6 + b<sub>δs²</sub>δ(s² − ⟨s²⟩) + 3b<sub>s³</sub>det s" : ""}. The operators are built from δ<sub>L</sub> on the ${g().evol.shape[0]}³ grid, read at each particle's q and grown to its a; b<sub>1</sub>(a) evolves (α = ${fmt(pr.b1_alpha, 3)}, curvature ${fmt(pr.b1_curv, 2)}), b<sub>2</sub> and b<sub>s²</sub> follow by the quenched relations (b<sub>2</sub> slope ${fmt(pr.b2_slope, 2)}). Weights: mean ${fmt(ps.w_mean, 4)}, std ${fmt(ps.w_std, 3)}, negative ${fmt(100 * ps.w_negative, 2)} %.</p>
+        <table><tr><th>term</th><th class="n">bias at a_fid</th><th class="n">std of its share of w</th></tr>${Object.entries(ps.terms_std || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmt(pr[k], 3)}</td><td class="n">${fmt(v, 4)}</td></tr>`).join("")}</table>` });
+    S.push({ id: "rsd", title: "Redshift space", parts: "rsd", cap: "each particle moves along its own line of sight",
+      body: () => `<p>Each particle moves along its own radial line of sight by its 2LPT velocity, f(a)D(a)(v·n̂)n̂, plus the Finger-of-God velocity term b<sub>∇∥</sub>(∇δ<sub>L</sub>·n̂)n̂ (b<sub>∇∥</sub> = ${fmt(pr.bnpar, 2)} (Mpc/h)²), both grown to the particle's a. rms Kaiser shift ${fmt(ps.rsd_rms, 2)} Mpc/h, rms FoG velocity shift ${fmt(ps.fog_rms, 3)} Mpc/h. Slider: real space → + Kaiser → + FoG term.</p>` });
+    S.push({ id: "paint", title: "Painted onto the paint grid", field: ["gxy_paint", "gxy_paint_fog"], cap: `weighted particles painted on ${g().paint.shape[0]}³, then the FoG counterterm`,
+      body: () => `<p>The weighted particles painted on the paint grid (${gridLine("paint")}): CIC, interlaced and deconvolved; ${g().paint.shape[0]} is not commensurate with the ${g().evol.shape[0]} particles per side. Then the Finger-of-God counterterm, 1 + b<sub>FoG</sub>∂<sub>∥</sub>²/2 along the observer's line of sight (b<sub>FoG</sub> = ${fmt(pr.bfog, 1)} (Mpc/h)²).</p>` });
+    S.push({ id: "counts", title: "Selection and the final grid", field: ["selection", "mean", "alpha"].filter(k => M.fields[k]), cap: `× selection at paint resolution, band-limited to ${g().final.shape[0]}³, × n̄: predicted counts`,
+      body: () => `<p>× the selection S at paint resolution, cropped to the final grid in Fourier space (${gridLine("final")}), × n̄ = ${fmt(M.gxy.count_per_cell, 2)} galaxies per cell${M.fields.alpha ? " × the free mean density of each radial shell (ngbars)" : ""}: the predicted mean counts.</p>` });
+    S.push({ id: "gxylik", title: "Galaxy likelihood", field: ["obs", "mean", "sigma", "resid", "lp_cell"], cap: "one Gaussian per observed cell",
+      body: () => `<p>One Gaussian per observed cell (${M.gxy.n_cells_used.toLocaleString("en")} cells): N<sub>obs</sub> ~ 𝒩(mean, s<sub>e</sub>(1 + s<sub>ed</sub>δ<sub>m</sub>)√(n̄S)), s<sub>e</sub> = ${fmt(pr.s_e, 3)}, s<sub>ed</sub> = ${fmt(pr.s_ed, 3)}; cells outside the survey are masked. log L<sub>gxy</sub> = ${fmt(M.loglik.galaxies, 1)}. The field here is a prior draw, not the posterior: the residuals show a random field against the data, not the model's error.</p>` });
+  }
+  S.push({ id: "summary", title: "log p of this evaluation", cap: "log p = log prior + log L_gxy + log L_κ",
+    body: () => `<table>${Object.entries(M.loglik).filter(([, v]) => v != null).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmt(v, 1)}</td></tr>`).join("")}<tr><th>total</th><th class="n">${fmt(Object.values(M.loglik).filter(v => v != null).reduce((a, b) => a + b, 0), 1)}</th></tr></table>
+      <h3>Scalars of this evaluation</h3><table>${Object.entries(pr).map(([k, v]) => `<tr><td>${esc(k)}${M.fixed.includes(k) ? " (held)" : ""}</td><td class="n">${fmt(v, 4)}</td></tr>`).join("")}</table>`,
+    scene: () => { showOnly(["box", "gxyShell", "kShells"]); $("#legend").innerHTML = ""; } });
+  return S;
+}
+function kResButtons() { const a = $("#kband"), b = $("#knat"); if (a) a.onclick = () => { state.kRes = "band"; render(); }; if (b) b.onclick = () => { state.kRes = "native"; render(); }; }
+function gridTable() {
+  const rows = Object.entries(g()).map(([k, x]) => `<tr><td>${esc(k)}</td><td class="n">${x.shape.join("×")}</td><td class="n">${fmt(x.cell, 2)}</td><td class="n">${fmt(x.k_nyquist, 3)}</td><td>${esc(x.note)}</td></tr>`);
+  if (M.kappa.nside_proj) rows.push(`<tr><td>HEALPix</td><td class="n">nside ${M.kappa.nside_proj} → ${M.kappa.nside}</td><td class="n">–</td><td class="n">ℓ ≤ ${M.kappa.lmax}</td><td>Born scatter, then the a<sub>ℓm</sub> of the likelihood</td></tr>`);
+  return `<div class="scroll"><table><tr><th>grid</th><th class="n">shape</th><th class="n">cell [Mpc/h]</th><th class="n">k<sub>N</sub> [h/Mpc]</th><th>role</th></tr>${rows.join("")}</table></div>`;
+}
+function fourierSVG() {
+  const ks = Object.entries(g()).map(([k, x]) => [k, x.k_nyquist]).sort((a, b) => b[1] - a[1]), kmax = ks[0][1] * 1.08, S = 300;
+  const cols = { evol: "#8a9099", paint: "#d9a441", init: "#4fa3d1", final: "#e4572e" };
+  let h = `<svg viewBox="0 0 ${S} ${S}" style="width:min(100%,340px)" role="img" aria-label="Fourier cubes of the grids, k_x-k_y plane">`;
+  for (const [k, v] of ks) { const r = v / kmax * S / 2; h += `<rect x="${S / 2 - r}" y="${S / 2 - r}" width="${2 * r}" height="${2 * r}" fill="none" stroke="${cols[k] || "#999"}" stroke-width="2"/><text x="${S / 2 + r - 4}" y="${S / 2 - r + 14}" font-size="12" text-anchor="end" fill="${cols[k] || "#999"}">${esc(k)} ${fmt(v, 3)}</text>`; }
+  const f = g().final.k_nyquist, r3 = f * Math.sqrt(2) / kmax * S / 2;
+  h += `<circle cx="${S / 2}" cy="${S / 2}" r="${r3}" fill="none" stroke="#e4572e" stroke-dasharray="3 3"/><text x="${S / 2}" y="${S / 2 + r3 + 13}" font-size="11" text-anchor="middle" fill="#e4572e">final cube corner in this plane √2 k_N = ${fmt(f * Math.SQRT2, 3)}</text></svg>`;
+  return h + `<p class="sub">k<sub>x</sub>–k<sub>y</sub> plane; in 3D the final cube reaches √3 k<sub>N</sub> = ${fmt(f * Math.sqrt(3), 3)} h/Mpc in its corners.</p>`;
+}
+
+let S = [];
+function render() {
+  const st = S[state.step]; document.querySelectorAll("#rail button").forEach((b, i) => b.setAttribute("aria-pressed", i === state.step));
+  $("#cap").innerHTML = `<b>${state.step + 1}. ${esc(st.title)}</b>${esc(st.cap)}`;
+  let html = `<h2>${state.step + 1}. ${esc(st.title)}</h2>` + st.body();
+  if (st.field) {
+    if (!st.field.includes(state.field)) state.field = st.field[0];
+    if (st.field.length > 1) html += `<div class="ctrl">${st.field.map(k => `<button data-f="${k}" aria-pressed="${state.field === k}">${esc(k)}</button>`).join("")}</div>`;
+    const f = M.fields[state.field];
+    if (f.volume) html += `<div class="ctrl"><button id="vplanes" aria-pressed="${state.view !== "cells"}">planes through the observer</button><button id="vcells" aria-pressed="${state.view === "cells"}">3D: every cell past a threshold</button></div>
+      ${state.view === "cells" ? `<div class="ctrl"><label for="nsig">${f.cmap === "RdBu_r" ? "|value| >" : "value > mean +"}</label><input id="nsig" type="range" min="0.5" max="4" step="0.25" value="${state.nsig}"><span>${state.nsig} σ</span></div><p class="readout" id="volinfo"></p>` : ""}`;
+    html += `<p class="sub">${esc(f.label)} · ${gridLine(f.grid)}</p><div class="ctrl">${["x = 0", "y = 0", "z = 0"].map((t, d) => `<button data-p="${d}" aria-pressed="${state.plane === d}">plane ${t}</button>`).join("")}</div><div id="slice"></div>
+      <table><tr><td>mean</td><td class="n">${fmt(f.stats.mean, 4)}</td><td>std</td><td class="n">${fmt(f.stats.std, 4)}</td></tr><tr><td>min</td><td class="n">${fmt(f.stats.min, 4)}</td><td>max</td><td class="n">${fmt(f.stats.max, 4)}</td></tr></table>`;
+  }
+  if (st.parts) {
+    const opts = { lattice: ["z"], lpt: ["psi1", "psi2", "z"], bias: ["w", ...Object.keys(M.particles.stats.terms_std || {})], rsd: ["rsd", "fog", "w"] }[st.parts];
+    if (!opts.includes(state.color)) state.color = opts[0];
+    html += `<div class="ctrl"><label for="col">Colour</label><select id="col">${opts.map(o => `<option value="${o}" ${o === state.color ? "selected" : ""}>${{ z: "redshift of a", psi1: "|ψ¹|", psi2: "|ψ²|", w: "w − 1", rsd: "|Kaiser shift|", fog: "|FoG shift|" }[o] || o + " share of w"}</option>`).join("")}</select></div>`;
+    if (st.parts === "lpt" || st.parts === "rsd") html += `<div class="ctrl"><label for="t">${st.parts === "lpt" ? "q → +ψ¹ → +ψ²" : "real → +Kaiser → +FoG"}</label><input id="t" type="range" min="0" max="2" step="0.01" value="${st.parts === "lpt" ? state.lpt : state.red}"></div>
+      <div class="ctrl"><label for="mag">Magnify ${st.parts === "lpt" ? "ψ²" : "the FoG term"}</label><select id="mag">${[1, 5, 20].map(m => `<option ${m === state.mag2 ? "selected" : ""}>${m}</option>`).join("")}</select></div>`;
+  }
+  $("#panel").innerHTML = html;
+  // scene
+  if (st.scene) st.scene();
+  else if (st.field) { const f = M.fields[state.field]; legend(f.label, f.cmap, f.range[0], f.range[1], f.unit); sliceView($("#slice"), state.field, state.plane);
+    if (f.volume && state.view === "cells") { showOnly(["box"]); const want = state.field, ns = state.nsig;
+      loadVolumes().then(() => { if (state.field !== want || state.nsig !== ns || state.view !== "cells") return; const [key, n] = voxelGroup(want, ns); const info = $("#volinfo");
+        if (n > 4e6) { if (info) info.textContent = `${n.toLocaleString("en")} cells past ${ns} σ: too many to draw, raise the threshold`; showOnly(["box"]); return; }
+        showOnly(["box", key]); if (info) info.textContent = `${n.toLocaleString("en")} of ${f.volume.shape.reduce((a, b) => a * b).toLocaleString("en")} cells, each at its node (${fmt(M.grids[f.grid].cell, 1)} Mpc/h)`; }); }
+    else showOnly(["box", planeGroup(state.field)]); }
+  else if (st.parts) {
+    const slab = particleSet("slab"), box = particleSet("box");
+    if (st.parts === "lattice") { state.lptNow = 0; state.redNow = 0; } else if (st.parts === "lpt") { state.lptNow = state.lpt; state.redNow = 0; } else if (st.parts === "bias") { state.lptNow = 2; state.redNow = 0; } else { state.lptNow = 2; state.redNow = state.red; }
+    setPositions(slab, state.lptNow, state.redNow); setPositions(box, state.lptNow, state.redNow);
+    const c = setColors(slab, state.color); setColors(box, slab.terms[state.color] ? "w" : state.color);
+    legend({ z: "redshift of each particle's a", psi1: "|ψ¹| [Mpc/h]", psi2: "|ψ²| [Mpc/h]", w: "w − 1", rsd: "|Kaiser shift| [Mpc/h]", fog: "|FoG shift| [Mpc/h]" }[state.color] || state.color + " share of w", c.cmap, c.lo, c.hi);
+    showOnly(["box", "pts:slab", "pts:box"].concat(st.parts === "rsd" ? ["gxyShell"] : []));
+    const sel = $("#col"); if (sel) sel.onchange = e => { state.color = e.target.value; render(); };
+    const t = $("#t"); if (t) t.oninput = e => { const v = +e.target.value; if (st.parts === "lpt") state.lpt = v; else state.red = v; setPositions(slab, st.parts === "lpt" ? v : 2, st.parts === "rsd" ? v : 0); setPositions(box, st.parts === "lpt" ? v : 2, st.parts === "rsd" ? v : 0); };
+    const mg = $("#mag"); if (mg) mg.onchange = e => { state.mag2 = +e.target.value; render(); };
+  } else if (st.shells) showOnly(["box", "kShells", "kSphere"]);
+  else if (st.kmap) showOnly(["box", "kMap"]);
+  if (st.after) st.after();
+  document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { state.field = b.dataset.f; render(); });
+  const vp = $("#vplanes"), vc = $("#vcells"), ns = $("#nsig");
+  if (vp) vp.onclick = () => { state.view = "planes"; render(); }; if (vc) vc.onclick = () => { state.view = "cells"; render(); };
+  if (ns) ns.onchange = e => { state.nsig = +e.target.value; render(); };
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { state.plane = +b.dataset.p; render(); });
+  try { history.replaceState(null, "", "#" + st.id); } catch (e) { /* sandboxed */ }
+}
+function go(i) { state.step = (i + S.length) % S.length; render(); const b = document.querySelectorAll("#rail button")[state.step]; if (b) b.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+
+function belowCards() {
+  const ex = Object.entries(M.exactness).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n ${v < 1e-10 ? "ok" : "bad"}">${v === 0 ? "0 (bitwise)" : v.toExponential(1)}</td></tr>`).join("");
+  const tm = Object.entries(M.timings_cpu_s).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmt(v, 1)} s</td></tr>`).join("");
+  $("#below").innerHTML = `<div class="card"><h3>Exactness</h3><p class="sub">Each step recomputed with the model's own functions and inputs, against the site the model's trace records: max |recomputed − traced| / max |traced|.</p><table>${ex}</table></div>
+    <div class="card"><h3>Grids</h3>${gridTable()}</div>
+    <div class="card"><h3>This evaluation</h3><p>Run <b>${esc(M.run)}</b> (${esc(M.config)}): its config and data. Initial field drawn from the prior (seed ${M.seed}); every scalar at the config's loc_fid. Displayed: every particle of the slab and exact plane slices at native resolution; colours are 8-bit, particle data float16.</p><h3>Extraction time (CPU, eager)</h3><table>${tm}</table></div>`;
+}
+
+let timer = null;
+function present(on) {
+  document.body.classList.toggle("present", on); $("#play").setAttribute("aria-pressed", on); orbit.auto = on; clearInterval(timer); resize();
+  if (!on) return;
+  const anim = () => { const st = S[state.step]; if (st.parts !== "lpt" && st.parts !== "rsd") return; let t = 0; const id = setInterval(() => { t += 0.02; if (t > 2 || S[state.step] !== st) { clearInterval(id); return; } const slab = P.slab, box = P.box; if (!slab) return; setPositions(slab, st.parts === "lpt" ? t : 2, st.parts === "rsd" ? t : 0); setPositions(box, st.parts === "lpt" ? t : 2, st.parts === "rsd" ? t : 0); }, 40); };
+  anim(); timer = setInterval(() => { go(state.step + 1); anim(); }, 9000);
+}
+$("#play").onclick = () => present(!document.body.classList.contains("present"));
+$("#prev").onclick = () => go(state.step - 1); $("#next").onclick = () => go(state.step + 1);
+addEventListener("keydown", e => { if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return; if (e.key === "ArrowRight") go(state.step + 1); if (e.key === "ArrowLeft") go(state.step - 1); if (e.key === "Escape") present(false); });
+
+function loop() { if (orbit.auto && !drag) { orbit.ph += 0.0015; placeCamera(); } renderer.render(scene, camera); requestAnimationFrame(loop); }
+
+(async () => {
+  try {
+    M = await (await fetch("meta.json")).json();
+    const files = ["fields.bin", "particles.bin", "kappa.bin"], got = {};
+    await Promise.all(files.map(async f => { BUF[f] = await fetchBytes(f, (n, t) => { got[f] = [n, t]; const s = Object.values(got).reduce((a, [x]) => a + x, 0) / 1e6; $("#status").textContent = `Loading the arrays… ${s.toFixed(1)} MB`; }); }));
+    $("#sub").textContent = `Run ${M.run} · prior draw of the initial field (seed ${M.seed}) · scalars at loc_fid · every array at its native grid`;
+    $("#status").hidden = true; $("#main").hidden = false; $("#below").hidden = false;
+    orbit.r = M.box[0] * 1.9; placeCamera(); resize(); buildGeometry(); S = steps();
+    $("#rail").innerHTML = S.map((s, i) => `<button aria-pressed="false">${i + 1}. ${esc(s.title)}</button>`).join("");
+    document.querySelectorAll("#rail button").forEach((b, i) => b.onclick = () => go(i));
+    belowCards();
+    const h = location.hash.slice(1), i = S.findIndex(s => s.id === h); go(i >= 0 ? i : 0); loop();
+  } catch (e) { $("#status").textContent = "Could not load the arrays: " + e.message + ". Open this page through a web server (python -m http.server in its folder)."; }
+})();
+}
+</script>
+</body>
+</html>

@@ -4,7 +4,8 @@
 
 The true ICs of the config's `abacus_ic` (cropped to the model box when it is the central cube of the
 simulation, §4) go through the forward model; the counts likelihood of §3.1 is minimised over the
-biases (`b1`, `b2`, `b_{s²}`, `b∇²`, `bnpar`, and `b1_alpha` unless `--alpha0`) by L-BFGS, as a function
+biases (`b1`, `b2`, `b_{s²}`, `b∇²`, `bnpar`, and `b1_alpha` unless `--alpha0`; `--hold` holds any of
+them at 0) by L-BFGS, as a function
 of the field amplitude A at the fiducial cosmology (`--mode amplitude`: A·init_mesh, i.e. `sigma8` =
 A × the fiducial for the likelihood) or of `Omega_m` at the true field (`--mode omega_m`). A model
 consistent with the data has its minimum at A = 1 and at the true `Omega_m`.
@@ -68,6 +69,9 @@ def main():
     ap.add_argument("--init_oversamp", type=float, default=None)
     ap.add_argument("--paint_oversamp", type=float, default=None)
     ap.add_argument("--tag", default="", help="suffix of the output file")
+    ap.add_argument(
+        "--hold", nargs="+", default=[], choices=NAMES, help="biases held at 0 (e.g. bnpar)"
+    )
     args = ap.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
@@ -112,7 +116,9 @@ def main():
     x = (np.arange(n) + 0.5) * box / n - box / 2
     X, Y, Z = np.meshgrid(x, x, x, indexing="ij")
     edge = jnp.asarray(np.max(np.abs(np.stack([X, Y, Z])), 0) > box / 2 - args.edge)
-    free = np.arange(5) if args.alpha0 else np.arange(6)
+    held = set(args.hold) | ({"b1_alpha"} if args.alpha0 else set())
+    proj = sphere_projector(model, mask)
+    free = np.array([i for i, n in enumerate(NAMES) if n not in held])
 
     def r2(theta, om, amp):
         b = dict(zip(NAMES, theta, strict=True))
@@ -120,7 +126,9 @@ def main():
             (get_cosmology(Omega_m=om, sigma8=s80), b, {"init_mesh": amp * init_true}, {"fNL": 0.0})
         )
         mean = model.profile_ngbars(model.gxy_count * band_limit(f["gxy_paint"] * selec_paint, model._sim_mesh), obs)
-        return jnp.where(mask, (obs - mean) ** 2 / jnp.maximum(nbar, 1e-10), 0.0)
+        if proj is None:
+            return jnp.where(mask, (obs - mean) ** 2 / jnp.maximum(nbar, 1e-10), 0.0)
+        return proj(jnp.where(mask, (obs - mean) / jnp.sqrt(jnp.maximum(nbar, 1e-10)), 0.0), pad=True) ** 2
 
     vg = jax.jit(jax.value_and_grad(lambda th, om, amp: r2(th, om, amp).sum()))
     parts = jax.jit(
@@ -132,8 +140,7 @@ def main():
         )
     )
     x0 = X0.copy()
-    if args.alpha0:
-        x0[5] = 0.0
+    x0[[NAMES.index(n) for n in held]] = 0.0
     if args.mode == "newton":
         newton(
             args,
@@ -205,6 +212,27 @@ def main():
     print(f"Saved {out}")
 
 
+def sphere_projector(model, mask):
+    """With gxy_kmax_sphere, the residual whitened per cell (the Poisson std) mapped to the likelihood's
+    chi^2 vector: cells outside the survey hold the model's fixed noise draw, then the modes
+    0 < |k| < k_N divided by the noise power s_e^2 + s_ek2 k^2 at the config's loc_fid, so that its
+    squared norm is the likelihood's chi^2; None otherwise (pipeline §3.1)."""
+    if not getattr(model, "gxy_kmax_sphere", False):
+        return None
+    kmask, _, k2 = model._sphere
+    fid = {n: float(model.latents[n]["loc_fid"]) for n in ("s_e", "s_ek2")}
+    root = jnp.sqrt(fid["s_e"] ** 2 + fid["s_ek2"] * k2)
+    shape = tuple(int(n) for n in model.mesh_shape)
+    pad_field = jnp.where(mask, 0.0, jnp.fft.irfftn(jnp.fft.rfftn(model._sphere_pad) * root, s=shape))
+    print(f"sphere likelihood: noise power {fid['s_e']:.4f}^2 + {fid['s_ek2']:.3f} k^2", flush=True)
+
+    def proj(field, pad=False):
+        x = field + pad_field if pad else field
+        return jnp.fft.irfftn(jnp.fft.rfftn(x) * kmask / root, s=shape)
+
+    return proj
+
+
 def newton(
     args, model, obs, mask, nbar, selec_paint, init_true, cosmo, vg, x0, free, t0, max_iter=8
 ):
@@ -241,36 +269,53 @@ def newton(
         names += ["b1_curv"]
     fixed = {NAMES[i]: float(x0[i]) for i in range(len(NAMES)) if i not in free}
     sd = jnp.sqrt(jnp.maximum(nbar, 1e-10))
+    proj = sphere_projector(model, mask)
 
-    def white(th):
+    def white_cells(th):
         b = {**fixed, **dict(zip(names[1:], th[1:], strict=True))}
         f = model.evolve((cosmo, b, {"init_mesh": th[0] * init_true}, {"fNL": 0.0}))
         m = model.profile_ngbars(model.gxy_count * band_limit(f["gxy_paint"] * selec_paint, model._sim_mesh), obs)
         return jnp.where(mask, m / sd, 0.0)
 
+    def white(th):
+        return white_cells(th) if proj is None else proj(white_cells(th))
+
     wj = jax.jit(white)
     tangent = jax.jit(lambda th, v: jax.jvp(white, (th,), (v,))[1])
     ow = jnp.where(mask, obs / sd, 0.0)
+    if proj is not None:
+        ow = proj(ow, pad=True)
+    # The config's Gaussian priors on the biases enter as residual rows (th - loc) / scale: the
+    # minimum is the posterior mode at the true ICs (broad priors change nothing)
+    loc = np.array([0.0] + [float(model.latents.get(n, {}).get("loc", 0.0)) for n in names[1:]])
+    scl = np.array([np.inf] + [float(model.latents.get(n, {}).get("scale", np.inf)) for n in names[1:]])
+    # per-cell residuals are in units of the Poisson std: the noise amplitude s_e rescales the prior
+    # rows (the sphere's residuals are divided by the noise power already)
+    if proj is None:
+        scl = scl / float(model.latents.get("s_e", {}).get("loc_fid", 1.0))
     th = np.array([1.0] + [float(start[i]) for i in free] + [0.0] * (3 * third + fog) + [1.0] * slope + [0.0] * curv)
     eye = np.eye(len(names), dtype=np.float32)
     hist = []
     for it in range(max_iter):
         thj = jnp.asarray(th, jnp.float32)
-        res = np.asarray(ow - wj(thj), np.float64).ravel()
-        jac = np.stack([np.asarray(tangent(thj, jnp.asarray(e)), np.float64).ravel() for e in eye])
+        res = np.concatenate([np.asarray(ow - wj(thj), np.float64).ravel(), -(th - loc) / scl])
+        jac = np.stack(
+            [np.concatenate([np.asarray(tangent(thj, jnp.asarray(e)), np.float64).ravel(), e / scl]) for e in eye]
+        )
         fish = jac @ jac.T
         step = np.linalg.solve(fish, jac @ res)
         sigma = np.sqrt(np.diag(np.linalg.inv(fish)))
+        n_data = res.size - len(names)
         hist.append(
             {
                 "theta": dict(zip(names, map(float, th), strict=True)),
-                "chi2": float(res @ res),
+                "chi2": float(res[:n_data] @ res[:n_data]),
                 "sigma": dict(zip(names, map(float, sigma), strict=True)),
                 "step_A": float(step[0]),
             }
         )
         print(
-            f"newton it {it}: chi2 {res @ res:.1f}; "
+            f"newton it {it}: chi2 {res[:n_data] @ res[:n_data]:.1f}; "
             + ", ".join(f"{n} {v:.4f}" for n, v in zip(names, th, strict=True))
             + f"; step A {step[0]:+.5f} (sigma_A {sigma[0]:.4f})  t {time.time() - t0:.0f}s",
             flush=True,
@@ -286,8 +331,11 @@ def newton(
     sig_b = np.array([last["sigma"][n] for n in names[1:]])
     for _ in range(4):
         thj = jnp.asarray(tb, jnp.float32)
-        res = np.asarray(ow - wj(thj), np.float64).ravel()
-        jac = np.stack([np.asarray(tangent(thj, jnp.asarray(e)), np.float64).ravel() for e in eye[1:]])
+        res = np.concatenate([np.asarray(ow - wj(thj), np.float64).ravel(), -(tb - loc)[1:] / scl[1:]])
+        jac = np.stack(
+            [np.concatenate([np.asarray(tangent(thj, jnp.asarray(e)), np.float64).ravel(), e[1:] / scl[1:]])
+             for e in eye[1:]]
+        )
         step = np.linalg.solve(jac @ jac.T, jac @ res)
         tb[1:] += step
         if np.max(np.abs(step) / sig_b) < 0.01:
@@ -298,7 +346,7 @@ def newton(
     # The noise law of the configs, std = s_e (1 + s_ed max(delta_m, -1)) sqrt(nbar S), fitted to the
     # residual at the minimum by maximum likelihood over the survey cells (pipeline §3.1).
     thj = jnp.asarray(th, jnp.float32)
-    mdl = np.asarray(wj(thj) * sd)[np.asarray(mask)]
+    mdl = np.asarray(jax.jit(white_cells)(thj) * sd)[np.asarray(mask)]
     nb = np.asarray(nbar)[np.asarray(mask)]
     dev = (np.asarray(obs)[np.asarray(mask)] - mdl) / np.sqrt(nb)
     dm = np.maximum(mdl / nb - 1, -1)
@@ -311,6 +359,19 @@ def newton(
         nll, [1.0, 0.2], method="Nelder-Mead", options={"xatol": 1e-5, "fatol": 1e-3}
     ).x
     print(f"noise fit at the minimum: s_e {noise[0]:.4f}, s_ed {noise[1]:.4f}", flush=True)
+    noise_fit = {"s_e": float(noise[0]), "s_ed": float(noise[1])}
+    if proj is not None:
+        # k^2 part of the noise power of the residual whitened per cell (the likelihood's
+        # s_e^2 + s_ek2 k^2): its spectrum on the survey cells, divided by their fraction, against k^2
+        # on the likelihood's modes
+        rr = np.zeros(np.asarray(mask).shape)
+        rr[np.asarray(mask)] = dev / (1 + noise[1] * dm)
+        kmask, kw, k2 = (np.asarray(x) for x in model._sphere)
+        pk = np.abs(np.fft.rfftn(rr)) ** 2 / rr.size / np.asarray(mask).mean()
+        sel = kmask & (kw > 0)
+        coef = np.polyfit(k2[sel], pk[sel], 1, w=np.sqrt(kw[sel]))
+        noise_fit |= {"s_ek2": float(coef[0]), "s_e_from_power": float(np.sqrt(coef[1]))}
+        print(f"noise power on the sphere: {coef[1]:.4f} + {coef[0]:.3f} k^2 (s_ek2 in (Mpc/h)^2)", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     out = OUT / f"{Path(args.config).stem}_newton{'_alpha0' if args.alpha0 else ''}{args.tag}.json"
     out.write_text(
@@ -321,7 +382,7 @@ def newton(
                 "cells": int(mask.sum()),
                 "A_min": last["theta"]["A"] + last["step_A"],
                 "sigma_A": last["sigma"]["A"],
-                "noise_fit": {"s_e": float(noise[0]), "s_ed": float(noise[1])},
+                "noise_fit": noise_fit,
                 "biases_A1": biases_a1,
                 "chi2_A1": float(res @ res),
                 "iterations": hist,

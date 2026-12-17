@@ -1,0 +1,50 @@
+{
+ "config": "configs/inference/abacus/abacus_kappaonly_so_cosmo_box5000_m160_ph202.yaml",
+ "newton": null,
+ "sampled": [
+  "Omega_m",
+  "sigma8"
+ ],
+ "free": [
+  "Omega_m",
+  "sigma8"
+ ],
+ "outside_npoint": [],
+ "fiducial": {
+  "Omega_m": 0.315192,
+  "sigma8": 0.811355,
+  "b1": 1.15,
+  "b2": 0.0,
+  "bs2": 0.0,
+  "bn2": 0.0,
+  "bnpar": 0.0,
+  "b1_alpha": 0.0,
+  "bfog": 0.0,
+  "b2_slope": 1.0,
+  "b1_curv": 0.0,
+  "fNL": 0.0,
+  "z_b1": 0.7974349697728669
+ },
+ "levels": {
+  "kappa": {
+   "params": [
+    "Omega_m",
+    "sigma8"
+   ],
+   "sigma": {
+    "Omega_m": 0.0074135656466164015,
+    "sigma8": 0.006533751510686342
+   },
+   "cov_Om_s8": [
+    [
+     5.4960955596690864e-05,
+     -3.763754004952322e-05
+    ],
+    [
+     -3.763754004952322e-05,
+     4.268990880339606e-05
+    ]
+   ]
+  }
+ }
+}

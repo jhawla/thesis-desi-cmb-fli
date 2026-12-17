@@ -354,6 +354,7 @@ def get_cosmology(**cosmo) -> Cosmology:
         "fNL_bpd",
         "s_e",
         "s_ed",
+        "s_ek2",
     }
     unknown = set(cosmo) - valid_keys - nuisance_keys
     unknown = {k for k in unknown if not str(k).startswith("ngbar")}  # per-shell ngbars

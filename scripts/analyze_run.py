@@ -23,7 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from desi_cmb_fli import utils
-from desi_cmb_fli.bricks import get_cosmology, lin_power_interp, radius_mesh
+from desi_cmb_fli.bricks import get_cosmology, lin_power_interp, radius_mesh, samp2base
 from desi_cmb_fli.chains import Chains
 from desi_cmb_fli.storage import keep_run
 from desi_cmb_fli.utils import ObservationMode, restore_model_state_from_truth
@@ -226,9 +226,23 @@ def load_and_process_run(run_dir, burn_in=0.0, exclude_chains=None):
                              physical_chains.groups, physical_chains.labels)
     physical_samples = {k: physical_samples[k] for k in available_params}
 
+    # The coordinates the sampler moves, in each parameter's units: b1 and b2 scaled by sigma8 with
+    # b1_sigma8, b2_sigma8 (b1_s8, b2_s8). Traces and corner
+    # show them (docs/pipeline.md 5).
+    rename = {k: f"{k}_s8" for k in ("b1", "b2") if getattr(model, f"{k}_sigma8", False)}
+    latent = {k: v for k, v in samples_jax.items() if k.endswith("_") and k[:-1] in model.latents}
+    sampled = {rename.get(k, k): np.array(v) for k, v in samp2base(latent, model.latents).items()}
+    sampled_params = [rename.get(p, p) for p in available_params if rename.get(p, p) in sampled]
+    sampled_chains = Chains({k: sampled[k] for k in sampled_params},
+                            physical_chains.groups, physical_chains.labels)
+    if not sampled_params:  # runs that stored the physical parameters
+        sampled_chains, sampled_params = physical_chains, available_params
+
     return {
         "physical_samples": physical_samples,
         "physical_chains": physical_chains,
+        "sampled_chains": sampled_chains,
+        "sampled_params": sampled_params,
         "truth_vals": truth_vals,
         "available_params": available_params,
         "n_kept": n_keep,
@@ -837,6 +851,7 @@ def analyze_run(run_dir, burn_in=0.0, exclude_chains=None, output_subdir=None, f
     physical_samples = data["physical_samples"]
     truth_vals = data["truth_vals"]
     available_params = data["available_params"]
+    sampled_chains, sampled_params = data["sampled_chains"], data["sampled_params"]
 
     if not available_params:
         print("\nNo sampled scalar parameter: skipping diagnostics, traces and corner plot.")
@@ -850,15 +865,15 @@ def analyze_run(run_dir, burn_in=0.0, exclude_chains=None, output_subdir=None, f
     print("DIAGNOSTICS (R-hat & ESS)")
     print("="*40)
 
-    if hasattr(physical_chains, "print_summary"):
-        physical_chains.print_summary()
-    else:
-        print("print_summary method not found on Chains object.")
+    physical_chains.print_summary()
+    if sampled_params != available_params:
+        print("In the sampled coordinates:")
+        sampled_chains.print_summary()
 
-    # Traces
+    # Traces, in the sampled coordinates
     print("Plotting Traces...")
-    plt.figure(figsize=(10, 2 * len(available_params)))
-    physical_chains.plot(names=available_params, grid=True)
+    plt.figure(figsize=(10, 2 * len(sampled_params)))
+    sampled_chains.plot(names=sampled_params, grid=True)
     # No tight_layout: Chains.plot lays out via fig.subfigures(), which tight_layout collapses.
     plt.savefig(fig_dir / "traces.png", dpi=150)
     plt.close()
@@ -901,14 +916,19 @@ def analyze_run(run_dir, burn_in=0.0, exclude_chains=None, output_subdir=None, f
         print("Generating Triangle Plot...")
         # Exclude the per-shell ngbars from the triangle (too many params); they remain in the
         # diagnostics table, traces.png and posteriors.png.
-        corner_params = [p for p in available_params if not str(p).startswith("ngbar")]
-        corner_chains = Chains({k: physical_chains.data[k] for k in corner_params},
-                               physical_chains.groups, physical_chains.labels)
-        samples_gd = corner_chains.to_getdist()
-
-        g = plots.get_subplot_plotter()
-        g.triangle_plot([samples_gd], filled=True, title_limit=1, markers=truth_vals)
-        g.export(str(fig_dir / "corner.png"))
+        # corner.png in the sampled coordinates (residual degeneracies the sampler faces),
+        # corner_physical.png in the physical parameters.
+        for chains, params, name in (
+            (sampled_chains, sampled_params, "corner.png"),
+            (physical_chains, available_params, "corner_physical.png"),
+        ):
+            corner_params = [p for p in params if not str(p).startswith("ngbar")]
+            corner_chains = Chains({k: chains.data[k] for k in corner_params},
+                                   chains.groups, chains.labels)
+            g = plots.get_subplot_plotter()
+            g.triangle_plot([corner_chains.to_getdist()], filled=True, title_limit=1,
+                            markers={k: v for k, v in truth_vals.items() if k in corner_params})
+            g.export(str(fig_dir / name))
 
     except ImportError:
         print("GetDist not installed, skipping corner plot.")
