@@ -1,0 +1,80 @@
+# Bench test (pipeline 7.19, mixing of sigma8): the cell-50 bench with H. Simon-Onfroy's montecosmo lrg-cutsky
+# choices that bear on mixing: likelihood on the Fourier sphere |k| < k_N (gxy_kmax_sphere; noise held at Poisson,
+# so s_ek2 is not a latent), bn2 prior of width 1 (centred on the truth, so the closure stays unbiased), no
+# overdispersed starts (with sigma8, Omega_m free they leave chains unequilibrated); order 3, the third-order biases free (truth 0). Same seed and truth as
+# bench_snapshot_box2600_cell50.yaml, sigma8 and Omega_m free.
+slurm:
+  job_name: bench_snapshot_box2600_cell50_hugo_o3
+  account: desi
+  qos: interactive  # a few-minute to 2 h bench: interactive GPU node (salloc), as the other tests
+  constraint: gpu
+  nodes: 1
+  gpus: 1
+  time: '02:00:00'
+model:
+  cell_size: 50.0  # mesh 52
+  box_shape: [2600.0, 2600.0, 2600.0]
+  galaxies_enabled: true
+  bias_order: 3
+  b1_sigma8: false
+  gxy_stoch_noise: false
+  gxy_kmax_sphere: true  # likelihood on 0 < |k| < k_N (pipeline 3.1)
+  bias_evolution: none
+  lightcone: false
+  a_obs: 0.5556  # z 0.8, snapshot; RSD along los (0, 0, 1)
+  curved_sky: false
+  evolution: lpt
+  lpt_order: 2
+  precond: kaiser
+  init_oversamp: 2.4  # the m100 ratios at both cells
+  evol_oversamp: 2.8
+  ptcl_oversamp: 2.8
+  paint_oversamp: 2.6
+  gxy_density: 3.57e-4  # 44.6 galaxies per 50 Mpc/h cell, the m100 survey mean
+  png_type: fNL
+cmb_lensing:
+  enabled: false
+truth_params:
+  Omega_m: 0.315192
+  sigma8: 0.811355
+  fNL: 0.0
+  b1: 1.132233
+  b2: 0.400050
+  bs2: -0.169056
+  bn2: -1.730368
+  bnpar: -14.556336
+  b3: 0.0
+  bds2: 0.0
+  bs3: 0.0
+latents:
+  Omega_m:
+    loc: 0.315192
+    scale: 0.15
+    loc_fid: 0.315192
+    low: 0.2
+    high: 0.55
+  sigma8:
+    loc: 0.811355
+    scale: 0.15
+    loc_fid: 0.811355
+    low: 0.5
+    high: 1.2
+  bn2:
+    loc: -1.730368  # the truth; width 1 as montecosmo lrg-cutsky's N(0, 1)
+    scale: 1.0
+mcmc:
+  num_warmup: 8192
+  fixed_params: [fNL]
+  num_samples: 50
+  num_batches: 40
+  num_chains: 4
+  overdisp_scalars: 0.0  # +-1.5 scale_fid starts Omega_m at ~22 posterior sigma: 2 chains unequilibrated, run 63354081 NaN
+  mesh_desired_energy_var: 1.0e-05
+  mclmc:
+    desired_energy_var: 1.0e-09
+    diagonal_preconditioning: true
+    thinning: 5
+observation_mode: closure
+closure_init_from_abacus_ic: false
+closure_geometry_from_abacus: false
+seed: 77

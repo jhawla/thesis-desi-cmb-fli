@@ -1170,6 +1170,11 @@ diagonal preconditioning — the whitened field is already unit-scale); STEP 2 f
 at `mcmc.mclmc.desired_energy_var`; a median-collapse then homogenises per-chain configs for STEP 3
 sampling.
 
+**Bias priors.** The bias coefficients `b1`…`bs3`, `bnpar` have wide priors (`scale` 10²–10³), except `bn2` with the sphere
+likelihood: N(0, 1) (Mpc/h)², montecosmo `lrg-cutsky`'s naturalness prior on the higher-derivative bias. At the
+true ICs it moves A_min by −0.0004 with both FoG terms free and by −0.0010 to −0.0012 with `bfog` alone (§7.19);
+on the cell-50 bench `bn2` mixes 39 times faster with it and the sphere (§7.19). Closure benches centre it on the truth.
+
 **Unit and start of the scalars.** A scalar latent is `(x − loc_fid) / scale_fid` (through the truncated-normal
 transport when its prior has `low`/`high`): `scale_fid` is the sampler's unit, `loc_fid` its start (STEP 1 holds
 the scalars there while the field warms up); the prior (`loc`, `scale`) does not depend on them. The diagonal
@@ -1187,6 +1192,11 @@ unit, the offsets of `linspace(−d, d, num_chains)` shuffled over the chains (a
 seed 1001), so that no chain starts at the same corner of every scalar; the field keeps its STEP 1 state. Why:
 chains that start at one point and drift together look converged by R-hat while they all travel; started
 apart, chains that have not met keep R-hat high (montecosmo `lrg-cutsky`, `overdisp_scalars`, d = 1.5).
+montecosmo holds the cosmology. With `sigma8` and `Omega_m` free, their `scale_fid` (0.04, 0.05) is many posterior
+widths, the offset sets them far along the slow direction while the field is the one STEP 1 warmed at the fiducial
+cosmology, and the chains that start furthest do not relax within STEP 2: their adapted step collapses, the median
+mass is that of chains that wandered, and the shared step then diverges in every chain (§7.19). Runs with the
+cosmology free set d = 0.
 
 **Joint runs.** The conditioning of the joint galaxy+κ posterior is set by how the Born integral
 treats the shells nearest the observer (§2.6, the per-shell multipole cut and `shell_weights`). With
@@ -4088,6 +4098,37 @@ With the sphere weighted by its held noise power (round 2, `gxy_*_w*` configs): 
 1.0028 ± 0.0008 (ph201) and 1.0071 ± 0.0008 (ph202) with the cube, 1.0012 ± 0.0012 and 1.0059 ± 0.0012 with the
 sphere, 1.0012 ± 0.0011 and 1.0058 ± 0.0011 weighted: the ph202 excess at mesh 160 is not the cube's corners nor a
 k² noise.
+One FoG term or two: first-order shift of `Omega_m`, `sigma8` in the light-cone Fisher of the free-field model
+(`fisher.galaxy_pb_fisher`, every other parameter of the `_fog` model free) when one term is held at 0 while the
+data hold the true-IC sphere fit with both (`bnpar` 24.1 and 18.2, `bfog` 20.0 and 17.1 (Mpc/h)²),
+δθ = F_rr⁻¹ F_rh h*, in units of the reduced σ (`logs/fog_test/fog_shift.py`, CPU jobs 63353830 and 63354079):
+
+| held at 0 | ph201 P: `Omega_m`, `sigma8` | ph201 P+B | ph202 P | ph202 P+B |
+| --- | --- | --- | --- | --- |
+| `bnpar` (`bfog` alone) | +0.13, +0.55 | −0.02, −0.22 | +0.09, +0.37 | −0.03, −0.24 |
+| `bfog` (`bnpar` alone, as montecosmo `lrg-cutsky`) | +0.09, +0.18 | −0.32, −1.65 | +0.06, +0.11 | −0.29, −1.45 |
+
+`bfog` alone shifts the cosmology by less than 0.3 σ in P+B on both skies, `bnpar` alone by about 1.5 σ on `sigma8`:
+the Abacus runs keep `bfog` and hold `bnpar` at 0 (its k²μ⁴ term is the one `bnpar` cannot make, §2.4).
+*Bench with H. Simon-Onfroy's choices* (`bench_snapshot_box2600_cell50_hugo_o2.yaml`: the cell-50 bench with the
+sphere likelihood and `bn2` ~ N(truth, 1), order 2, `sigma8` and `Omega_m` free; noise held at
+Poisson, so no `s_ek2`). With overdispersed starts (d = 1.5, job 63354081) the warm-up ends with step sizes 2.6, 81,
+112, 1.3 against 87–101 for the reference: the two chains started at `Omega_m` ± 1.5 `scale_fid` (about 22 posterior
+σ) have not relaxed, the median mass of `Omega_m` and `sigma8` is 285 and 14 times the reference's, and every chain
+diverges within four batches (the curvature at the chains' states, its largest eigenvalue along `Omega_m`–`sigma8`, is
+the same in the stuck and the healthy chains, with or without the `bn2` prior, and larger with the cube:
+`logs/hugo_port/stiff_diag.py`). Without them (d = 0, `run_20261217_060439_63361809`, 40 batches, second half,
+against the reference `run_20261209_081301_62921379`):
+
+| | `sigma8` | `Omega_m` | `b1` | `b2` | `bs2` | `bn2` | `bnpar` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ESS, R̂ | 43.6, 1.07 | 170, 1.01 | 35.0, 1.09 | 36.8, 1.09 | 5.7, 1.38 | 936, 1.00 | 52.4, 1.05 |
+| evals/ESS | 918 | 235 | 1140 | 1090 | 7070 | 43 | 764 |
+| reference evals/ESS | 7580 | 376 | 9380 | 11100 | 4960 | 1680 | 4020 |
+
+`sigma8`, `b1` and `b2` mix 8–10 times faster and `bn2` 39 times; `bs2` does not mix. At 10 and 20 batches the same
+run gave `sigma8` ESS 22 then 5.2 (evals/ESS 455 then 3860): the half-run windows read faster than the run. This
+bench samples `b1`, `b2` themselves (`b1_sigma8`, `b2_sigma8` off, as the reference).
 Fisher of the bench (`logs/bench/fisher_bench.py`: `fisher.galaxy_pb_fisher` on a thin shell at z 0.8 with the box's
 volume and n̄, the bench's free parameters at the truth and its priors; holding `Omega_m`, which the shell's z(χ) moves
 and a snapshot does not, changes σ(`sigma8`) by 5–10 %): σ(`sigma8`) is 0.077 from P and 0.072 from P+B at cell 92.9,
@@ -4199,11 +4240,16 @@ the production step and path length before production runs):
    `bs2`, the third-order biases and `bnpar`–`bfog` still mix slowly (§7.19). H. Simon-Onfroy's choices of montecosmo
    `lrg-cutsky` that bear on mixing are in the model (§3.1, §5): the likelihood on the sphere |k| < k_N with the
    padding outside the survey (`gxy_kmax_sphere`), the k² noise term `s_ek2` held at its true-IC fit, `bn2` ~ N(0, 1),
-   overdispersed starts; his RSD counterterm is our `bnpar` (same velocity term), `bfog` has no counterpart there. At the
-   true ICs they leave A_min at mesh 100 within σ_A and do not remove the ph202 mesh-160 excess (§7.19). Next: the
-   cell-50 bench with these choices, `sigma8` and `Omega_m` free, at order 2 and at order 3, against the reference
-   bench; if they mix, the galaxies-alone ph202 run at mesh 100 with them, and the joint only once the galaxies alone
-   converge; otherwise back to a prior on `b2`, `bs2` centred by free-IC fits.
+   overdispersed starts (not on the cosmology when it is free, §5), and his advice for a free cosmology, `b1` and
+   `b2` sampled with `sigma8` (`b1_sigma8`, `b2_sigma8`); his RSD counterterm is our `bnpar` (same velocity term),
+   `bfog` has no counterpart there. At the true ICs they leave A_min at mesh 100 within σ_A and do not remove the
+   ph202 mesh-160 excess (§7.19). Of the two FoG terms the Abacus runs keep `bfog` and hold `bnpar` at 0 (`bnpar`
+   alone moves `sigma8` by −1.5 σ in the P+B Fisher, §7.19). On the cell-50 bench, the sphere and the `bn2` prior
+   mix `sigma8`, `b1`, `b2` 8–10 times faster and leave `bs2` unmixed (§7.19). Next: the same bench with `b1_sigma8`
+   and `b2_sigma8` (`bench_snapshot_box2600_cell50_hugo_o2_s8reparam.yaml`, all of his choices with the cosmology
+   free, as the Abacus runs would be); if it mixes, the galaxies-alone ph202 run at mesh 100 with these choices, and
+   the joint only once the galaxies alone converge; if `bs2` still does not mix, a reparametrisation or a prior on
+   `bs2` (a prior on `b2` needs a free-IC centre).
    Not pursued at mesh 100: the noise level in the linear spectrum (a 1 % error moves `sigma8` by −0.0002), the
    one-point shape of the residual (`shuffle` follows the closure). The prior volume of the biases
    (flat priors on `b_n` at fixed `b_n·sigma8ⁿ` weigh `sigma8^{-n}`, a shift −n σ² of ln `sigma8`: −0.5 % for

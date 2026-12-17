@@ -169,7 +169,7 @@ mcmc:
   num_samples: 50
   num_batches: 140
   num_chains: 4
-  overdisp_scalars: 0.0  # > 0: the chains start the all-params warm-up (STEP 2) with the scalars spread evenly over +-overdisp_scalars in sampled units (scale_fid), shuffled per latent (montecosmo overdisp_scalars); 0: all chains at the same point, pipeline 5
+  overdisp_scalars: 0.0  # > 0: the chains start the all-params warm-up (STEP 2) with the scalars spread evenly over +-overdisp_scalars in sampled units (scale_fid), shuffled per latent (montecosmo overdisp_scalars); 0: all chains at the same point; keep 0 with Omega_m, sigma8 free (the offset is ~20 posterior widths there and the run diverges), pipeline 5
 
 
   mesh_desired_energy_var: 0.00001  # STEP 1 (mesh only)
