@@ -4229,6 +4229,17 @@ one state per batch and chain): the real parts of 200 random Fourier modes per b
 R̂ 0.98–1.00 (90th percentile ≤ 1.10) and ESS 65–96 of 80 states, in `run_20261217_080353_63368362` (`sigma8` R̂ 1.15)
 as in the `bs2`-prior and the held runs. The power of each band has the R̂ and ESS of `sigma8` itself (1.15, 9 in the
 first): the slow direction of the field is its amplitude, which `sigma8` carries, not its configuration.
+`sigma8` held at the truth, all else as the reparametrised bench (`_hugo_o2_s8fixed.yaml`, two chains, 40 batches,
+`run_20261218_053143_63422303`): ESS (R̂) over the second half `Omega_m` 97 (1.03), `b1 sigma8` 102 (1.02), `b2 sigma8²`
+85 (1.03), `bnpar` 94 (1.01), `bn2` 599, `bs2` 5.8 (1.26), against 14.5, 14.3 and 4.4 for `b2`, `bnpar`, `bs2` with
+`sigma8` free on four chains. `b2` and `bnpar` are slow through `sigma8`; `bs2` is slow without it: in 5-batch blocks
+each chain's `bs2` wanders between −0.31 and −0.71 (within-chain σ 0.12–0.17), around −0.55 against the truth −0.169
+(`b2` 0.51, `bnpar` −25; truth 0.400, −14.6) on seed 77. The field preconditioner at the sampled cosmology and `b1`
+(`_hugo_o2_kaiserdyn.yaml`, `run_20261218_053232_63422303`) leaves the warm-up far off the ridge, both chains at
+`sigma8` 0.60, `Omega_m` 0.24, `bnpar` +160, `bs2` −0.84 and −1.13 (step size 66–72, against 141 for the `sigma8`-held
+run), and drifts back over the 40 batches to `sigma8` 0.69 and 0.74, `bnpar` +20 and +6 (R̂ of `sigma8` 2.4): no mixing
+to read. The bench's static preconditioner is set at the default `b1` 0.8 (truth 1.13), and `bnpar` is free with a flat
+prior, as in every bench so far, while the Abacus model holds `bnpar` at 0 with `bfog` free (above).
 Fisher of the bench (`logs/bench/fisher_bench.py`: `fisher.galaxy_pb_fisher` on a thin shell at z 0.8 with the box's
 volume and n̄, the bench's free parameters at the truth and its priors; holding `Omega_m`, which the shell's z(χ) moves
 and a snapshot does not, changes σ(`sigma8`) by 5–10 %): σ(`sigma8`) is 0.077 from P and 0.072 from P+B at cell 92.9,
@@ -4236,6 +4247,16 @@ where the runs give 0.067–0.072 (`Omega_m` 0.020–0.021 against 0.019 and 0.0
 run has converged.
 
 ## 8. Remaining steps before the paper
+
+**The galaxy model of the ph202 runs** (galaxies alone and joint). Every bench and test config carries these choices
+unless it isolates one of them, and states which (`logs/audit/config_diff.py` lists the differences of merged configs);
+the production configs take them before the runs, with the noise and starts refitted at the true ICs on the final config.
+Decided: order-3 Lagrangian biases (§2.4, §7.19); `bfog` free and `bnpar` held at 0 (§7.19, FoG Fisher shift); the
+likelihood on the Fourier sphere |k| < k_N with `s_ek2` held at its true-IC fit (§3.1, §7.19); `bn2` ~ N(0, 1) (§5);
+`b1_sigma8` and `b2_sigma8` (§5); the light-cone bias law (`bias_evolution: redshift`, `b1_curv`, `b2_slope`, free
+`ngbars`) and the noise `s_e`, `s_ed` held at the Newton fit (§3.1, §7.19). Open: a prior on `bs2` (§7.19, bench), the
+mixing of the order-3 terms (unmixed in run 63081388, no bench at order 3 yet), the field preconditioner (`kaiser` or
+`kaiser_dyn`).
 
 **Before any galaxy or joint run** (no sampling, CPU). The two questions of 2026-11-16 are settled (§7.16, §7.19):
 the particle lattice commensurate with the paint grid biased the amplitude at the true ICs, and the randoms' counting
@@ -4356,8 +4377,12 @@ the production step and path length before production runs):
    stationary distribution, not of the warm-up's landing. On four other data seeds with `b2` and `bs2` held, `sigma8`
    is calibrated (offset −0.004 ± 0.009 over five seeds) and seed 77 is a high realisation (+1.8 σ, §7.19), on which
    the `bs2`-prior run sits at +0.9 σ. Open: the `bs2`-prior width, 1.7 times the Laplace one (the posterior's shape
-   along `sigma8`–`b2`–`bs2` or its calibration, which the `bs2`-prior bench on other seeds would measure). Next: the
-   galaxies-alone ph202 run at mesh 100 with these choices, after the true-IC tests of its final config, and the joint
+   along `sigma8`–`b2`–`bs2` or its calibration, which the `bs2`-prior bench on other seeds would measure). With
+   `sigma8` held, `b2` and `bnpar` mix and `bs2` does not: `bs2` has a slow mode of its own. `kaiser_dyn` lands off
+   the ridge and does not relax within 40 batches. Every bench so far frees `bnpar` (flat prior) without `bfog` and
+   stops at order 2, where the Abacus model holds `bnpar` with `bfog` free at order 3 (list above). Next: the bench
+   with the decided model (`bfog` alone, order 3, starts and static preconditioner at the truth), `bs2` free and under
+   its prior; then the galaxies-alone ph202 run at mesh 100 after the true-IC tests of its final config, and the joint
    only once the galaxies alone converge.
    Not pursued at mesh 100: the noise level in the linear spectrum (a 1 % error moves `sigma8` by −0.0002), the
    one-point shape of the residual (`shuffle` follows the closure). The prior volume of the biases
