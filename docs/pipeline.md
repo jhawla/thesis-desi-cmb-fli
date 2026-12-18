@@ -148,7 +148,7 @@ distance maps `χ(a)`/`a(χ)` are served — **in `nbody` only** — by a **bili
 the `jax_cosmo` ODE solvers: the jax_cosmo fork serves growth and distances through host callbacks
 that re-solve for every new cosmology, and with `Omega_m` sampled they exhaust the compiler's memory
 and threads. Every background quantity in the sampled graph comes from the emulator — including `χ_s`
-in `convergence_Born_spherical` (`nbody.a2chi`) — or is evaluated where it is known exactly (the
+and the shells' `a(r_i)` in `convergence_Born_spherical` (`nbody.a2chi`, `nbody.chi2a`) — or is evaluated where it is known exactly (the
 growth at a = 1 in the linear spectrum, §2.1); `test_sampling_omega_m_puts_no_jax_cosmo_callback_in_the_graph`
 checks the full lightcone model with galaxies, κ (the out-of-model term following the cosmology,
 §3.2) and PNG. Tables are
@@ -353,7 +353,13 @@ correctly there.
 `cmb_lensing.convergence_Born_spherical` Born-integrates the evolved matter field over radial shells
 **directly on HEALPix pixels** (curved-sky). Particles are painted to their shell support, converted
 to δ, and accumulated with the lensing kernel
-$$W_\kappa(\chi,a) = \tfrac{3}{2}\,\Omega_m\left(\tfrac{H_0}{c}\right)^2 \frac{\chi}{a}\,\frac{\chi_s-\chi}{\chi_s}.$$
+$$W_\kappa(\chi,a) = \tfrac{3}{2}\,\Omega_m\left(\tfrac{H_0}{c}\right)^2 \frac{\chi}{a}\,\frac{\chi_s-\chi}{\chi_s},$$
+evaluated at each shell's centre `r_i` and its scale factor `a(r_i)` at the sampled cosmology, as
+each particle's own `a(χ)` (§2.3): the distances are fixed and the cosmology moves `z(χ)`, the
+convention of the whole model. With `a(r_i)` at the fiducial the kernel would miss the part of κ's
+`Ω_m` response that runs through `1/a`, a large share of it at fixed `σ8`; under `cl_out_mode: exact`
+the shells' gain (§3.2) would absorb that error, under `fixed` nothing would
+(`test_the_shells_kernel_follows_the_sampled_cosmology_so_the_gain_does_not`).
 Ray–box intersection intervals (`t_enter`, `t_exit`) restrict the sum to physically supported
 shell/pixel contributions. The mean density `n̄` is derived from the actual particle count
 (`pos.shape[0]`), so the normalisation is correct under particle oversampling.
@@ -3849,7 +3855,10 @@ cloud-in-cell paint makes the gradient discontinuous where particles cross cells
 Half of that direction lies in initial modes above the data's Nyquist, which the 240³ initial field
 (`init_oversamp` 2.4, k_N 0.15) holds. montecosmo samples initial modes up to 1.5 times the final Nyquist
 (`init_oversamp` 3/2, no `k_cut`, default and `run/register.py` since 2026-06; before, `init_oversamp` 1 from
-2025-11, and the final Nyquist as `k_cut` earlier). The true-IC Newton fit of the ph202 galaxy config
+2025-11, and the final Nyquist as `k_cut` earlier). Its `lrg-cutsky` runs take k_max = k_N = 0.1 (cell 31.4): their
+initial modes reach 0.15 with the 3/2 of its `run/register.py`, 0.125 with the 1.25 its README states (the two
+disagree), against 0.151 here at mesh 100 and 160 (240³); at the bench's cell 50 an `init_oversamp` of 1.5 would stop
+the initial field at 0.094. The true-IC Newton fit of the ph202 galaxy config
 (`galaxy_likelihood_profile.py --mode newton --init_oversamp`, CPU, 2026-11-30;
 `figures/galaxy_likelihood_profile/abacus_gxyonly_cosmo_box5000_m100_ph202_fog_newton{,_init1p5,_init1p0}.json`)
 gives χ² 331 785 at 2.4, 346 459 at 1.5 (k_N 0.094) and 458 356 at 1.0 (k_N 0.063), with A_min 1.0027 ± 0.0021,
@@ -4129,6 +4138,97 @@ against the reference `run_20261209_081301_62921379`):
 `sigma8`, `b1` and `b2` mix 8–10 times faster and `bn2` 39 times; `bs2` does not mix. At 10 and 20 batches the same
 run gave `sigma8` ESS 22 then 5.2 (evals/ESS 455 then 3860): the half-run windows read faster than the run. This
 bench samples `b1`, `b2` themselves (`b1_sigma8`, `b2_sigma8` off, as the reference).
+With `b1_sigma8` and `b2_sigma8` as well (`bench_snapshot_box2600_cell50_hugo_o2_s8reparam.yaml`, all of his choices
+with the cosmology free, `run_20261217_080353_63368362`) and with a prior N(0, 0.15) on `bs2` on top, centred on the
+local-Lagrangian 0 and not on the truth −0.169 (`_hugo_o2_bs2prior.yaml`, `run_20261217_113931_63377804`); ESS, R̂ and
+gradients per effective sample over the second half of 40 batches (`logs/bench/ess.py`; `b1`, `b2` are the sampled
+`b1 sigma8`, `b2 sigma8²`):
+
+| | `sigma8` | `Omega_m` | `b1` | `b2` | `bs2` | `bn2` | `bnpar` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| reparametrised, ESS, R̂ | 9.5, 1.20 | 149, 1.07 | 162, 1.04 | 14.5, 1.15 | 4.4, 1.48 | 1031, 1.00 | 14.3, 1.14 |
+| reparametrised, evals/ESS | 4220 | 269 | 247 | 2750 | 9030 | 39 | 2790 |
+| + `bs2` prior, ESS, R̂ | 38.8, 1.07 | 162, 1.04 | 171, 1.03 | 42.9, 1.07 | 58.9, 1.07 | 1035, 1.00 | 63.0, 1.05 |
+| + `bs2` prior, evals/ESS | 1030 | 247 | 234 | 933 | 679 | 39 | 635 |
+
+The reparametrisations mix `b1 sigma8` and leave `sigma8` and `bs2` as slow as without them; the prior on `bs2` mixes
+every scalar (`sigma8` ESS 3.8, 10.3, 38.8 at 20, 30, 40 batches). The `sigma8` posterior and the biases along it
+(`logs/hugo_port/ridge_samples.py`, second half, all chains; `b1`, `b2`, `bs2` the Lagrangian coefficients, through
+the inverse maps of the reparametrisations; the width-0.05 prior run reweighted to its centre on the truth, above):
+
+| run | `sigma8` | skewness | `b1`, `b2`, `bs2` at `sigma8` = truth ± 0.01 |
+| --- | --- | --- | --- |
+| reference (`run_20261209_081301_62921379`, not mixed) | 0.827 ± 0.039 | +1.03 | 1.164, 0.525, −0.301 |
+| sphere + `bn2` prior (`run_20261217_060439_63361809`) | 0.862 ± 0.044 | −0.33 | 1.133, 0.509, −0.485 |
+| + `b1_sigma8`, `b2_sigma8` (not mixed) | 0.873 ± 0.057 | −0.31 | 1.131, 0.521, −0.460 |
+| + `bs2` ~ N(0, 0.15) | 0.853 ± 0.047 | −0.18 | 1.136, 0.524, −0.213 |
+| `b2`, `bs2` ~ N(truth, 0.05) (reweighted) | 0.838 ± 0.023 | | |
+| `b2`, `bs2` held at the truth (`run_20261210_051956_62955835`) | 0.842 ± 0.017 | +0.26 | 1.104, held |
+| truth | 0.811 | | 1.132, 0.400, −0.169 |
+
+Every run sits above the truth, by 0.016–0.062, the one with `b2` and `bs2` held included (+0.031, 1.8 σ); the bench
+has one data realisation (seed 77), so realisation and systematic are not separated. With the `bs2` prior the offset,
++0.042, is under one posterior σ because σ(`sigma8`) is 0.047, wider than the bench's P (0.037) and P+B (0.026)
+Fishers. At `sigma8` = truth the chains' `b1` is the truth's, `b2` 0.47–0.53 against 0.40 and `bs2` −0.13 to −0.49
+against −0.17: with a free initial field the quadratic biases are not those of the true field, as on ph201 (above).
+The initial fields of the chains (`logs/hugo_port/field_bands.py`, 20 states of the second half, runs 63361809 and
+63377804 alike) correlate with the true one at r 0.96, 0.94, 0.90 for k < 0.02, 0.02–0.04, 0.04–k_N and at r ≤ 0.01
+above k_N; their power is the truth's times (`sigma8`/0.811)² in every band (0.98–1.00 once rescaled). The quadratic
+operators δ² and s² built from them correlate with the true field's at r 0.13–0.25 and 0.04–0.19 in the data band,
+but the power of `b2`/2 δ² + `bs2` s² of the true field there is 10–21 (Mpc/h)³, 4–7 of it from the modes below k_N
+(`logs/hugo_port/uv_quad_noise.py`, growth to z 0.8 approximate), against a shot noise of 2800 and a linear galaxy
+power of 23 600 at 0.04–k_N: the unconstrained modes above k_N add less than 1 % of the noise to the data band.
+Field-level Laplace widths of the benches (`logs/bench/truth_fits.py`, CPU jobs 63384705, 63384810, 63385655,
+63386619): the Gauss–Newton metric of the likelihood (noise held, the sphere's projection included) plus the exact
+prior Hessian, at the truth with every latent free, inverted on the physical scalar by conjugate gradients (47–83
+iterations to a relative residual 10⁻³); in brackets, the same with the initial field held:
+
+| bench | `sigma8`, chains | `sigma8`, Laplace | `Omega_m`, chains | `Omega_m`, Laplace |
+| --- | --- | --- | --- | --- |
+| cell 92.9 (`run_20261209_074421_62921379`) | 0.067 | 0.0699 (0.0218) | 0.0195 | 0.0206 (0.0054) |
+| cell 50, `b2`, `bs2` held | 0.0168 | 0.0176 (0.0051) | 0.0073 | 0.0083 (0.0018) |
+| cell 50, reference (not mixed) | 0.039 | 0.0218 (0.0064) | 0.0080 | |
+| cell 50, `b1_sigma8`, `b2_sigma8` (not mixed) | 0.057 | 0.0288 (0.0088) | 0.0075 | 0.0082 (0.0021) |
+| cell 50, + `bs2` prior | 0.047 | 0.0280 (0.0087) | 0.0074 | 0.0081 (0.0021) |
+
+Where the chains mix with every bias free (cell 92.9) or with `b2`, `bs2` held, the Laplace width is the chains'
+within 4–14 %. With `b2` and `bs2` free at cell 50 the chains are 1.7 times wider in `sigma8` and 1.2–1.6 times in
+`b2`, `bs2` (0.136 and 0.102 against 0.087 and 0.082 with the `bs2` prior), not in `Omega_m`; the metric at the four
+chains' final states of the `bs2`-prior run (`sigma8` 0.834–0.876) gives 0.0282–0.0291, the truth's: the local
+width does not grow where the chains are. The chains' 0.047 also exceeds the P Fisher of the cube (0.037). Either the
+posterior extends along `sigma8`–`b2`–`bs2` beyond any local Gaussian, or the chains are over-dispersed there; the
+two are not separated. The Gauss–Newton step from a point, F⁻¹∇ ln p, goes to the joint mode in the field and the
+scalars, not to the posterior mean: with the field amplitude scaled by `sigma8` in the sampled coordinate that mode
+lies at large `sigma8` (+0.62 to +0.84 from the truth or the chains' states), so it says nothing of the offset.
+With the initial field held at the truth (Newton steps on the scalars with the exact Hessian, the priors included,
+same jobs), the data put `sigma8` at 0.8035 ± 0.0063 (reference), 0.8067 ± 0.0051 (`b2`, `bs2` held), 0.8080 ± 0.0088
+and 0.8088 ± 0.0087 (the two sphere configs), `b2` 0.39–0.41 and `bs2` −0.174 to −0.153 (truth 0.811, 0.400, −0.169):
+the bench's noise realisation does not pull `sigma8` up at the true field. The offsets of the chains, +0.031 with `b2`
+and `bs2` held (1.8 Laplace σ) and +0.042 with the `bs2` prior (1.5 σ), arise with the field marginalised: from the
+realisation of the initial field, or from the sampler; one data seed does not separate them.
+Every chain of a run leaves the warm-up on the same side of the `sigma8`–`b1` ridge (at cell 50 `sigma8` 0.83–0.91
+with `b1` 0.95–1.10, from `b1` 0.8 and `sigma8` at the truth; at cell 92.9 0.73–0.79 with `b1` 1.16–1.44), so that R̂
+alone cannot show a common relaxation from there. The `bs2`-prior run resumed at its sampling step with its adapted L,
+step size and mass, chains 0 and 2 at the truth's latents and chains 1 and 3 at their own final states
+(`logs/bench/make_two_sided_start.py`, `run_20261218_twosided_bs2prior`, job 63410471, 40 batches), draws the same
+per-batch random keys as the original run: each chain coalesces with its original, the mean |Δ`sigma8`| between the
+two falling from 0.13 (chain 0, truth start) to 0.011 at batch 20 and 6·10⁻⁴ at batch 39, by e every 6–8 batches,
+and the initial field with it (|Δ|/|field| 10⁻³–5·10⁻⁵ at batch 39; `logs/bench/coalescence.py`). The chains forget
+their start, the truth included, within the first half of a 40-batch run: the run's `sigma8` 0.853 ± 0.047 is the
+sampler's stationary distribution on this data, not the memory of its warm-up.
+The `b2`, `bs2`-held bench on four other data seeds (78–81, one chain each, 30 batches, 14 for seed 79;
+`logs/bench/seeds/`, job 63414772; `run_20261218_024425_63414772` for seed 78, whose `truth.npz` is seed 79's, so its
+field figures compare with the wrong true field, `_025452_` seed 79, `_024426_` seed 80, `_024431_` seed 81), `sigma8`
+over batches 5 and on: 0.8147 ± 0.0179, 0.7991 ± 0.0212, 0.7898 ± 0.0163, 0.7936 ± 0.0135, i.e. +0.19, −0.58, −1.33,
+−1.31 σ, against +1.82 σ for seed 77 (`logs/bench/seeds/read_seeds.py`). Over the five seeds the offset is −0.004 ±
+0.009 and the offsets scatter by 0.021 against a posterior width of 0.013–0.021 (χ² 7.2 for 5): with `b2` and `bs2` at
+the truth the field-marginalised `sigma8` is calibrated, and seed 77 is a high realisation. The `bs2`-prior run's
++0.042 (0.9 of its σ) is on the same data.
+The initial field itself mixes in every cell-50 run, mixed or not (`logs/bench/field_conv/field_rhat.py`, second half,
+one state per batch and chain): the real parts of 200 random Fourier modes per band, from k 0.003 to 0.15, have split
+R̂ 0.98–1.00 (90th percentile ≤ 1.10) and ESS 65–96 of 80 states, in `run_20261217_080353_63368362` (`sigma8` R̂ 1.15)
+as in the `bs2`-prior and the held runs. The power of each band has the R̂ and ESS of `sigma8` itself (1.15, 9 in the
+first): the slow direction of the field is its amplitude, which `sigma8` carries, not its configuration.
 Fisher of the bench (`logs/bench/fisher_bench.py`: `fisher.galaxy_pb_fisher` on a thin shell at z 0.8 with the box's
 volume and n̄, the bench's free parameters at the truth and its priors; holding `Omega_m`, which the shell's z(χ) moves
 and a snapshot does not, changes σ(`sigma8`) by 5–10 %): σ(`sigma8`) is 0.077 from P and 0.072 from P+B at cell 92.9,
@@ -4245,11 +4345,20 @@ the production step and path length before production runs):
    `bfog` has no counterpart there. At the true ICs they leave A_min at mesh 100 within σ_A and do not remove the
    ph202 mesh-160 excess (§7.19). Of the two FoG terms the Abacus runs keep `bfog` and hold `bnpar` at 0 (`bnpar`
    alone moves `sigma8` by −1.5 σ in the P+B Fisher, §7.19). On the cell-50 bench, the sphere and the `bn2` prior
-   mix `sigma8`, `b1`, `b2` 8–10 times faster and leave `bs2` unmixed (§7.19). Next: the same bench with `b1_sigma8`
-   and `b2_sigma8` (`bench_snapshot_box2600_cell50_hugo_o2_s8reparam.yaml`, all of his choices with the cosmology
-   free, as the Abacus runs would be); if it mixes, the galaxies-alone ph202 run at mesh 100 with these choices, and
-   the joint only once the galaxies alone converge; if `bs2` still does not mix, a reparametrisation or a prior on
-   `bs2` (a prior on `b2` needs a free-IC centre).
+   mix `sigma8`, `b1`, `b2` 8–10 times faster and leave `bs2` unmixed; `b1_sigma8` and `b2_sigma8` on top do not mix
+   `sigma8` or `bs2`; a prior N(0, 0.15) on `bs2` mixes every scalar, with `sigma8` 0.853 ± 0.047 (truth 0.811), and
+   every cell-50 bench run, `b2` and `bs2` held included, sits 0.016–0.062 above the truth (§7.19). No Abacus run before
+   that offset and that width are understood. The field-level Laplace width matches the chains where they mix (cell
+   92.9; cell 50 with `b2`, `bs2` held) and is 1.7 times narrower in `sigma8` with `b2`, `bs2` free at cell 50, at the
+   truth and at the chains' states; at the true field the data put `sigma8` at the truth (§7.19). With the `bs2` prior
+   the chains forget their start, the truth included, within the first half of a 40-batch run (a restart from both
+   sides of the ridge coalesces with the original run, §7.19): the offset and the width are those of the sampler's
+   stationary distribution, not of the warm-up's landing. On four other data seeds with `b2` and `bs2` held, `sigma8`
+   is calibrated (offset −0.004 ± 0.009 over five seeds) and seed 77 is a high realisation (+1.8 σ, §7.19), on which
+   the `bs2`-prior run sits at +0.9 σ. Open: the `bs2`-prior width, 1.7 times the Laplace one (the posterior's shape
+   along `sigma8`–`b2`–`bs2` or its calibration, which the `bs2`-prior bench on other seeds would measure). Next: the
+   galaxies-alone ph202 run at mesh 100 with these choices, after the true-IC tests of its final config, and the joint
+   only once the galaxies alone converge.
    Not pursued at mesh 100: the noise level in the linear spectrum (a 1 % error moves `sigma8` by −0.0002), the
    one-point shape of the residual (`shuffle` follows the closure). The prior volume of the biases
    (flat priors on `b_n` at fixed `b_n·sigma8ⁿ` weigh `sigma8^{-n}`, a shift −n σ² of ln `sigma8`: −0.5 % for

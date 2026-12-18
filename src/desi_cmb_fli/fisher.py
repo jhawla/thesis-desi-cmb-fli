@@ -366,17 +366,12 @@ def with_los_ratio(kappa, Omega_m, sigma8, z_source=1089.28):
     """``kappa`` with "los_ratio": the exact-over-Limber and halofit-over-linear ratio of the
     line-of-sight kernel of its geometry (``cmb_lensing.limber_ratio_outside_model``), as the model
     computes it at its fiducial."""
-    import jax
-    import jax_cosmo as jc
-    from jax import numpy as jnp
-
     from desi_cmb_fli.bricks import get_cosmology
     from desi_cmb_fli.cmb_lensing import limber_ratio_outside_model
 
     cosmo = get_cosmology(Omega_m=Omega_m, sigma8=sigma8)
     r, dr, taper = kappa_shells(kappa)
-    a = np.asarray(jax.jit(lambda c: jc.background.a_of_chi(c, jnp.asarray(r)))(cosmo))
-    ratio = limber_ratio_outside_model(cosmo, np.arange(int(kappa["lmax"]) + 1), r, a, dr,
+    ratio = limber_ratio_outside_model(cosmo, np.arange(int(kappa["lmax"]) + 1), r, dr,
                                        kappa["shell_weights"], z_source,
                                        max(float(kappa["chi_box"]), float(kappa["chi_high_z_max"])),
                                        taper=taper)

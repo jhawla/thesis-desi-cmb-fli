@@ -43,7 +43,7 @@ from desi_cmb_fli.bricks import (
 from desi_cmb_fli.cmb_lensing import compute_out_terms, convergence_Born_spherical, cut_shells
 from desi_cmb_fli.metrics import spectrum
 from desi_cmb_fli.model import get_model_from_config
-from desi_cmb_fli.nbody import a2g, lpt
+from desi_cmb_fli.nbody import a2g, chi2a, lpt
 from desi_cmb_fli.utils import chreshape, r2chshape, restore_model_state_from_truth
 from desi_cmb_fli.validation import conditioning_params
 
@@ -379,7 +379,6 @@ def main():
             model.mesh_shape,
             model.observer_position,
             model.cmb_r_shells,
-            model.cmb_a_shells,
             model.cmb_d_r,
             model.cmb_proj_nside,
             model.cmb_proj_sim_mask,
@@ -694,7 +693,7 @@ def main():
             "lmax": lmax,
             "r_shells": [float(r) for r in model.cmb_r_shells],
             "d_r": float(model.cmb_d_r),
-            "z_shells": [float(1 / a - 1) for a in model.cmb_a_shells],
+            "z_shells": [float(1 / a - 1) for a in np.asarray(chi2a(cosmology, model.cmb_r_shells))],
             "shell_weights": model.cmb_shell_weights,
             "chi_max_model": float(model.cmb_chi_max_model),
             "chi_high_z_max": float(getattr(model, "chi_high_z_max", 0) or 0),

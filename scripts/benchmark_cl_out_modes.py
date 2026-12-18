@@ -49,7 +49,7 @@ def jax_cosmo_term(cosmo, ell, shells, chi_max, power, n_per_shell=40, n_beyond=
     chi = jnp.asarray(np.concatenate([chi_in, chi_in[-1] + max(chi_max - chi_in[-1], 0.0) * t]))
     p = np.concatenate([p, np.zeros((r.size, t.size))], axis=1)
     chi_s = jc.background.radial_comoving_distance(cosmo, 1.0 / (1.0 + shells["z_source"]))[0]
-    w = lensing_kernel(cosmo, jnp.asarray(r), jnp.asarray(shells["a_shells"]), chi_s)
+    w = lensing_kernel(cosmo, jnp.asarray(r), jc.background.a_of_chi(cosmo, jnp.asarray(r)), chi_s)
     q = (jnp.asarray(h) * w)[:, None] * jnp.asarray(p) * chi**2 / jnp.asarray(vol)[:, None]
     a = jc.background.a_of_chi(cosmo, chi)
     w_map = lensing_kernel(cosmo, chi, a, chi_s)

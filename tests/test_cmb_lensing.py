@@ -70,14 +70,11 @@ def small_config():
 @pytest.fixture
 def shells(cosmo, small_config):
     """Radial shells for Born integration."""
-    import jax_cosmo as jc
-
     Lz = float(small_config["box_shape"][2])
     n = small_config["n_shells"]
     dr = Lz / n
     r_shells = np.linspace(dr / 2.0, Lz - dr / 2.0, n)
-    a_shells = np.array([float(jc.background.a_of_chi(cosmo, r)[0]) for r in r_shells])
-    return r_shells, a_shells, dr
+    return r_shells, dr
 
 
 @pytest.fixture
@@ -180,7 +177,7 @@ def test_lensing_kernel_zero_at_source(cosmo):
 
 def test_born_spherical_shape(cosmo, small_config, shells, mask, ray_intervals, uniform_pos):
     """Output shape must be (n_pix_mask,)."""
-    r_shells, a_shells, dr = shells
+    r_shells, dr = shells
     t_enter, t_exit = ray_intervals
     kappa = convergence_Born_spherical(
         cosmo,
@@ -189,7 +186,6 @@ def test_born_spherical_shape(cosmo, small_config, shells, mask, ray_intervals, 
         small_config["mesh_shape"],
         small_config["observer_pos"],
         r_shells,
-        a_shells,
         dr,
         small_config["nside"],
         mask,
@@ -204,7 +200,7 @@ def test_born_spherical_shape(cosmo, small_config, shells, mask, ray_intervals, 
 def test_born_spherical_uniform_zero(cosmo, small_config, shells, mask, ray_intervals, uniform_pos):
     import healpy as hp
 
-    r_shells, a_shells, dr = shells
+    r_shells, dr = shells
     t_enter, t_exit = ray_intervals
     nside = small_config["nside"]
     kappa_full = convergence_Born_spherical(
@@ -214,7 +210,6 @@ def test_born_spherical_uniform_zero(cosmo, small_config, shells, mask, ray_inte
         small_config["mesh_shape"],
         small_config["observer_pos"],
         r_shells,
-        a_shells,
         dr,
         nside,
         mask,
@@ -239,7 +234,7 @@ def test_born_spherical_uniform_zero(cosmo, small_config, shells, mask, ray_inte
 
 def test_born_spherical_finite(cosmo, small_config, shells, mask, ray_intervals):
     """Output should be finite for random positions."""
-    r_shells, a_shells, dr = shells
+    r_shells, dr = shells
     t_enter, t_exit = ray_intervals
     key = jr.key(0)
     Nx, Ny, Nz = small_config["mesh_shape"]
@@ -253,7 +248,6 @@ def test_born_spherical_finite(cosmo, small_config, shells, mask, ray_intervals)
         small_config["mesh_shape"],
         small_config["observer_pos"],
         r_shells,
-        a_shells,
         dr,
         small_config["nside"],
         mask,
@@ -266,7 +260,7 @@ def test_born_spherical_finite(cosmo, small_config, shells, mask, ray_intervals)
 
 def test_born_spherical_gradient_nonzero(cosmo, small_config, shells, mask, ray_intervals):
     """The curved-sky projector must provide usable position gradients."""
-    r_shells, a_shells, dr = shells
+    r_shells, dr = shells
     t_enter, t_exit = ray_intervals
     pos = jnp.array(
         [
@@ -285,7 +279,6 @@ def test_born_spherical_gradient_nonzero(cosmo, small_config, shells, mask, ray_
             small_config["mesh_shape"],
             small_config["observer_pos"],
             r_shells,
-            a_shells,
             dr,
             small_config["nside"],
             mask,
@@ -303,7 +296,7 @@ def test_born_spherical_gradient_nonzero(cosmo, small_config, shells, mask, ray_
 
 def test_shell_support_fractions_bounded(small_config, shells, mask):
     """Relative shell support factors must be finite and bounded."""
-    r_shells, _, dr = shells
+    r_shells, dr = shells
     w = compute_shell_support_fractions(
         small_config["observer_pos"],
         small_config["box_shape"],

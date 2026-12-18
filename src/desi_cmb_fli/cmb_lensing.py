@@ -328,7 +328,6 @@ def convergence_Born_spherical(
     mesh_shape,
     observer_pos_mpc,
     r_shells,
-    a_shells,
     d_r,
     nside,
     mask,
@@ -344,8 +343,9 @@ def convergence_Born_spherical(
     Each particle is assigned radially to its shell(s) and bilinearly scattered
     onto the HEALPix row(s) in a single pass, giving per-shell densities
     ``rho`` (per-pixel volume = shell volume x ``bilinear_weight_norm``); then
-    ``kappa = sum_i (rho_i / n_bar - 1) * d_r_i * W_kappa(chi_i, a_i)`` over the
-    shells whose segment lies fully inside the box along each ray. Shells must
+    ``kappa = sum_i (rho_i / n_bar - 1) * d_r_i * W_kappa(chi_i, a(chi_i))`` over the
+    shells whose segment lies fully inside the box along each ray, ``a(chi)`` that of ``cosmo``
+    (``nbody.chi2a``). Shells must
     tile the radial range exactly. See docs/pipeline.md "Single-pass shell
     scatter" and "Shell weights" (2.6).
 
@@ -362,8 +362,6 @@ def convergence_Born_spherical(
         Observer position in Mpc/h.
     r_shells : array (n_shells,)
         Comoving distance at the centre of each radial shell (Mpc/h).
-    a_shells : array (n_shells,)
-        Scale factor at the centre of each radial shell.
     d_r : float or array (n_shells,)
         Radial width of each shell (Mpc/h).
     nside : int
@@ -393,7 +391,7 @@ def convergence_Born_spherical(
     import healpy as hp
     import jax_healpy as jhp
 
-    from desi_cmb_fli.nbody import a2chi
+    from desi_cmb_fli.nbody import a2chi, chi2a
 
     # the background emulator, as for every other distance of the model: jax_cosmo's own distance
     # goes through a host callback that re-solves for every sampled cosmology
@@ -408,7 +406,7 @@ def convergence_Born_spherical(
     mask_jnp = jnp.asarray(mask)
     # Must be JAX arrays so they can be indexed by a JAX tracer inside lax.scan
     r_shells_jnp = jnp.asarray(r_shells)
-    a_shells_jnp = jnp.asarray(a_shells)
+    a_shells_jnp = chi2a(cosmo, r_shells_jnp)
 
     if not hasattr(d_r, "__len__"):
         d_r_arr = jnp.full(n_shells, d_r)
@@ -647,7 +645,6 @@ def compute_theoretical_cl_kappa_windowed(
     cosmo,
     ell,
     r_shells,
-    a_shells,
     d_r,
     z_source,
     shell_weights=None,
@@ -664,7 +661,7 @@ def compute_theoretical_cl_kappa_windowed(
         ell_tab = jnp.arange(np.shape(ell_taper)[1], dtype=float)
         ell_taper = jnp.asarray(ell_taper, dtype=float)
     chi = jnp.asarray(r_shells, dtype=float)
-    a = jnp.asarray(a_shells, dtype=float)
+    a = jc.background.a_of_chi(cosmo, chi)
     if np.ndim(d_r) == 0:
         dr = jnp.full(chi.shape, float(d_r), dtype=float)
     else:
@@ -781,7 +778,7 @@ def cut_shells(shells, taper, nside, gain=None, gain_rows=None):
 
 
 def _outside_model_spectra(
-    cosmo, ell, r_shells, a_shells, d_r, shell_weights, z_source, chi_max, taper=None,
+    cosmo, ell, r_shells, d_r, shell_weights, z_source, chi_max, taper=None,
     n_per_shell=40, n_beyond=200,
 ):
     """Linear Limber spectra of the kernel left out ``B = W - sum_s M_s`` and of the shells as the
@@ -792,8 +789,8 @@ def _outside_model_spectra(
     from desi_cmb_fli.nbody import a2g
 
     ell_idx = np.asarray(ell).astype(int)
-    chi_j, a, w_map, q = _outside_kernel(cosmo, r_shells, a_shells, d_r, shell_weights, z_source,
-                                         chi_max, n_per_shell, n_beyond)
+    chi_j, a, w_map, q = _outside_kernel(cosmo, r_shells, d_r, shell_weights, z_source, chi_max,
+                                         n_per_shell, n_beyond)
     pk_fn = lin_power_interp(cosmo)
     growth2 = a2g(cosmo, a) ** 2
     dx = jnp.diff(chi_j)
@@ -831,7 +828,7 @@ def _shell_gains(bm, mm, held, ell):
 
 
 def compute_cl_outside_model(
-    cosmo, ell, r_shells, a_shells, d_r, shell_weights, z_source, chi_max, taper=None,
+    cosmo, ell, r_shells, d_r, shell_weights, z_source, chi_max, taper=None,
     n_per_shell=40, n_beyond=200,
 ):
     """Limber C_ell of the matter the data map holds and the model map does not, in linear theory
@@ -846,12 +843,11 @@ def compute_cl_outside_model(
     box, the end ramps of the tents and what the cut removes; it is one kernel, so their cross
     terms enter. ``ell`` are integers indexing the columns of ``taper``.
     """
-    return _outside_model_spectra(cosmo, ell, r_shells, a_shells, d_r, shell_weights, z_source,
-                                  chi_max, taper, n_per_shell, n_beyond)[0]
+    return _outside_model_spectra(cosmo, ell, r_shells, d_r, shell_weights, z_source, chi_max,
+                                  taper, n_per_shell, n_beyond)[0]
 
 
-def _outside_kernel(cosmo, r_shells, a_shells, d_r, shell_weights, z_source, chi_max, n_per_shell,
-                    n_beyond):
+def _outside_kernel(cosmo, r_shells, d_r, shell_weights, z_source, chi_max, n_per_shell, n_beyond):
     """Distances ``chi``, scale factors, map kernel ``W(chi)`` and shell kernels ``q_s(chi)`` of
     ``compute_cl_outside_model``, on the background the projector uses (``nbody.a2chi``)."""
     from desi_cmb_fli.nbody import a2chi, chi2a
@@ -867,7 +863,7 @@ def _outside_kernel(cosmo, r_shells, a_shells, d_r, shell_weights, z_source, chi
     chi_j = jnp.concatenate([jnp.asarray(chi_in), chi_in[-1] + jnp.maximum(chi_max - chi_in[-1], 0.0) * t])
     p = np.concatenate([p, np.zeros((r.size, t.size))], axis=1)
     chi_s = a2chi(cosmo, jnp.asarray(1.0 / (1.0 + z_source)))
-    w = lensing_kernel(cosmo, jnp.asarray(r), jnp.asarray(a_shells), chi_s)
+    w = lensing_kernel(cosmo, jnp.asarray(r), chi2a(cosmo, jnp.asarray(r)), chi_s)
     q = (jnp.asarray(h) * w)[:, None] * jnp.asarray(p) * chi_j**2 / jnp.asarray(vol)[:, None]
     a = chi2a(cosmo, chi_j)
     return chi_j, a, lensing_kernel(cosmo, chi_j, a, chi_s), q
@@ -920,7 +916,7 @@ def exact_over_limber(cosmo, ell, chi, kern_a, kern_b=None, rsd_bias_a=None, rsd
 
 
 def limber_ratio_outside_model(
-    cosmo, ell, r_shells, a_shells, d_r, shell_weights, z_source, chi_max, taper=None,
+    cosmo, ell, r_shells, d_r, shell_weights, z_source, chi_max, taper=None,
     n_per_shell=40, n_beyond=200, k_max=0.5, cache_dir=_DEFAULT_RANDOMS_CACHE_DIR,
 ):
     """What the linear Limber C_ell of ``compute_cl_outside_model`` misses, at a concrete cosmology
@@ -929,8 +925,8 @@ def limber_ratio_outside_model(
     Computed on the CPU: on a GPU its compiled halofit holds memory outside the client's pool for
     the rest of the process. Cached in ``cache_dir`` (None: not cached) under a
     digest of every input; bump ``_LIMBER_RATIO_CACHE_VERSION`` when the computation changes."""
-    args = (ell, r_shells, a_shells, d_r, shell_weights, z_source, chi_max, taper, n_per_shell,
-            n_beyond, k_max)
+    args = (ell, r_shells, d_r, shell_weights, z_source, chi_max, taper, n_per_shell, n_beyond,
+            k_max)
     path = None if cache_dir is None else _limber_ratio_cache_path(cache_dir, cosmo, args)
     if path is not None and path.exists():
         return np.load(path)
@@ -944,7 +940,7 @@ def limber_ratio_outside_model(
     return ratio
 
 
-_LIMBER_RATIO_CACHE_VERSION = 1
+_LIMBER_RATIO_CACHE_VERSION = 2
 
 
 def _limber_ratio_cache_path(cache_dir, cosmo, args):
@@ -962,15 +958,15 @@ def _limber_ratio_cache_path(cache_dir, cosmo, args):
     return Path(cache_dir) / f"limber_ratio_{digest.hexdigest()[:16]}.npy"
 
 
-def _limber_ratio_outside_model(cosmo, ell, r_shells, a_shells, d_r, shell_weights, z_source,
-                                chi_max, taper, n_per_shell, n_beyond, k_max):
+def _limber_ratio_outside_model(cosmo, ell, r_shells, d_r, shell_weights, z_source, chi_max, taper,
+                                n_per_shell, n_beyond, k_max):
     from desi_cmb_fli.bricks import lin_power_interp
     from desi_cmb_fli.nbody import a2g
 
     ell_idx = np.asarray(ell).astype(int)
     chi, a, w_map, q = (np.asarray(x, dtype=float) for x in jax.jit(
-        lambda c: _outside_kernel(c, r_shells, a_shells, d_r, shell_weights, z_source, chi_max,
-                                  n_per_shell, n_beyond))(cosmo))
+        lambda c: _outside_kernel(c, r_shells, d_r, shell_weights, z_source, chi_max, n_per_shell,
+                                  n_beyond))(cosmo))
     held = (np.ones((q.shape[0], ell_idx.size)) if taper is None
             else np.asarray(taper, dtype=float)[:, ell_idx])
     kern = w_map[None] - held.T @ q

@@ -76,7 +76,7 @@ def test_per_shell_born_maps_sum_to_the_born_map():
     model = FieldLevelModel(**_cfg(cmb_shell_weights="linear"))
     pos = jnp.asarray(np.random.default_rng(1).uniform(0, 8, size=(4000, 3)))
     args = (get_cosmology(**FID), pos, model.box_shape, model.mesh_shape, model.observer_position,
-            model.cmb_r_shells, model.cmb_a_shells, model.cmb_d_r, model.cmb_proj_nside,
+            model.cmb_r_shells, model.cmb_d_r, model.cmb_proj_nside,
             model.cmb_proj_sim_mask, model.cmb_z_source, model.t_enter, model.t_exit)
     kw = {"return_full": True, "shell_weights": "linear"}
     full = convergence_Born_spherical(*args, **kw)
@@ -199,9 +199,8 @@ def test_the_covariance_term_is_the_exact_projection_where_limber_fails():
 
     cosmo = get_cosmology(Omega_m=0.315192, sigma8=0.811355)
     r = np.array([1025.0])
-    a_r = np.asarray(jc.background.a_of_chi(cosmo, jnp.asarray(r)))
     ell = np.array([2, 5, 10, 60])
-    ratio = limber_ratio_outside_model(cosmo, ell, r, a_r, 50.0, "nearest", 1100.0, 2000.0,
+    ratio = limber_ratio_outside_model(cosmo, ell, r, 50.0, "nearest", 1100.0, 2000.0,
                                        taper=np.zeros((1, 61)), cache_dir=None)
     chi = np.linspace(1000.0, 2000.0, 801)
     a = jc.background.a_of_chi(cosmo, jnp.asarray(chi))
@@ -237,7 +236,7 @@ def test_the_line_of_sight_ratio_is_computed_once_per_set_of_inputs(tmp_path, mo
 
     monkeypatch.setattr(cl, "_limber_ratio_outside_model", fake)
     cosmo = get_cosmology(Omega_m=0.315192, sigma8=0.811355)
-    args = {"ell": np.arange(4), "r_shells": np.array([1025.0]), "a_shells": np.array([0.7]),
+    args = {"ell": np.arange(4), "r_shells": np.array([1025.0]),
             "d_r": 50.0, "shell_weights": "nearest", "z_source": 1100.0, "chi_max": 2000.0,
             "taper": np.zeros((1, 4)), "cache_dir": tmp_path}
     first = cl.limber_ratio_outside_model(cosmo, **args)
@@ -277,6 +276,29 @@ def test_the_gain_of_each_shell_is_the_regression_of_the_left_out_matter_on_the_
     g = gain(half)
     np.testing.assert_allclose(g[n // 2, 2:], 2.0, rtol=2e-2)
     assert np.abs(g[n // 2 + 3 : -2, 2:] - 1.0).max() < 0.2 * end
+
+
+def test_the_shells_kernel_follows_the_sampled_cosmology_so_the_gain_does_not():
+    """The Born shells weigh their matter with W(r_s, a(r_s)) at the cosmology given, as the
+    particles' own a(chi) does, so the gain (the regression of the matter left out on the shells)
+    has no kernel error to absorb: on the far shells it moves far less than a_fid / a(r_s) - 1, the
+    error of a kernel at the fiducial a(r_s), which it would follow one for one."""
+    from desi_cmb_fli.nbody import chi2a
+
+    n, lo, hi = 8, 292.6, 2500.0
+    d_r = (hi - lo) / (n + 1)
+    r = np.linspace(lo + d_r, hi - d_r, n)
+    shells = {"r_shells": r, "d_r": d_r, "shell_weights": "linear", "taper": None,
+              "z_source": 1089.28}
+    ell = np.arange(33, dtype=float)
+    fid = get_cosmology(**FID)
+    moved = get_cosmology(**(FID | {"Omega_m": FID["Omega_m"] + 0.03}))
+    error = np.asarray(chi2a(fid, jnp.asarray(r))) / np.asarray(chi2a(moved, jnp.asarray(r))) - 1.0
+    change = np.abs(np.asarray(compute_out_terms(moved, ell, 3750.0, shells, mode="exact")[1])
+                    / np.asarray(compute_out_terms(fid, ell, 3750.0, shells, mode="exact")[1]) - 1.0)
+    far = slice(3, -1)  # interior shells where the frozen kernel's error is large (> 3e-3)
+    assert np.all(error[far] > 3e-3)
+    assert np.all(np.median(change[far, 2:], axis=1) < 0.25 * error[far])
 
 
 def test_cut_shells_adds_each_shells_gain_to_the_mean():

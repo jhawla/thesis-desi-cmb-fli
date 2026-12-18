@@ -1239,9 +1239,6 @@ class FieldLevelModel(Model):
                 f"[CMB] Born shells: {self.cmb_n_shells} x {dr:.1f} Mpc/h over "
                 f"chi=[{chi_start:.0f}, {self.cmb_chi_max_model:.0f}], shell_weights={self.cmb_shell_weights}"
             )
-            self.cmb_a_shells = np.array(
-                [float(jc.background.a_of_chi(cosmo_fid, r)[0]) for r in self.cmb_r_shells]
-            )
             self.cmb_shell_taper = None
             if self.cmb_shell_kmax is None:
                 # default: the Nyquist frequency of the inferred field, when the line-of-sight
@@ -1413,7 +1410,6 @@ class FieldLevelModel(Model):
                 # The covariance term is everything the shells leave out of the map's matter (3.2).
                 self.cmb_shells = {
                     "r_shells": self.cmb_r_shells,
-                    "a_shells": self.cmb_a_shells,
                     "d_r": self.cmb_d_r,
                     "shell_weights": self.cmb_shell_weights,
                     "taper": self.cmb_shell_taper,
@@ -2091,7 +2087,6 @@ class FieldLevelModel(Model):
                     self.mesh_shape,
                     self.observer_position,
                     self.cmb_r_shells,
-                    self.cmb_a_shells,
                     self.cmb_d_r,
                     self.cmb_proj_nside,
                     self.cmb_proj_sim_mask,

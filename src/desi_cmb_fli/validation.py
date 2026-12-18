@@ -732,8 +732,8 @@ def _exact_over_limber_curves(model, cosmo_val, ell_theory, bE, gxy_kernel, supp
     kernels = {}
     if model.cmb_enabled and observation_mode == "closure":
         chi_k, _, _, q = (np.asarray(x, dtype=float) for x in _outside_kernel(
-            cosmo_val, model.cmb_r_shells, model.cmb_a_shells, model.cmb_d_r,
-            model.cmb_shell_weights, model.cmb_z_source, float(model.chi_boundary), 40, 1))
+            cosmo_val, model.cmb_r_shells, model.cmb_d_r, model.cmb_shell_weights,
+            model.cmb_z_source, float(model.chi_boundary), 40, 1))
         taper = getattr(model, "cmb_shell_taper", None)
         held = np.asarray(support, dtype=float)[:, None] * (
             1.0 if taper is None else np.asarray(taper, dtype=float)[:, ell_int])
@@ -827,8 +827,8 @@ def compute_cl_theory(model, cosmo_val, ell_theory, bE=2.0, gxy_kernel=None,
                               for row in np.asarray(taper, dtype=float)])
                 kappa_window = (chi_w, (np.asarray(support, dtype=float)[:, None] * t).T @ p)
             out["cl_kk"] = np.asarray(compute_theoretical_cl_kappa_windowed(
-                cosmo_val, ell_j, model.cmb_r_shells, model.cmb_a_shells, model.cmb_d_r,
-                z_source, shell_weights=support, k_nyq=k_cut,
+                cosmo_val, ell_j, model.cmb_r_shells, model.cmb_d_r, z_source,
+                shell_weights=support, k_nyq=k_cut,
                 ell_taper=getattr(model, "cmb_shell_taper", None),
             )) * w_kappa**2
         else:

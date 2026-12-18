@@ -36,21 +36,22 @@ Z_SOURCE = 1089.28
 
 
 def reference_born(cosmo, pos, box_shape, mesh_shape, observer, r_shells,
-                   a_shells, d_r, nside, mask, z_source, t_enter, t_exit):
+                   d_r, nside, mask, z_source, t_enter, t_exit):
     """The previous implementation, transcribed verbatim, but for one deliberate divergence from
     jaxpm: its density is also divided by the per-pixel bilinear normalisation
     (``bilinear_weight_norm``), which jaxpm's uniform shell volume leaves out, and the source
-    distance from the background emulator, as in the model."""
+    distance and the shells' scale factors from the background emulator, as in the model."""
     from jaxpm.spherical import paint_particles_spherical
 
-    from desi_cmb_fli.nbody import a2chi
+    from desi_cmb_fli.nbody import a2chi, chi2a
 
     chi_s = a2chi(cosmo, jnp.array([1.0 / (1.0 + z_source)]))[0]
     observer = jnp.asarray(observer, dtype=float)
     box_size_jnp = jnp.asarray(box_shape, dtype=float)
     npix_full = hp.nside2npix(nside)
     mask_jnp = jnp.asarray(mask)
-    r_shells_jnp, a_shells_jnp = jnp.asarray(r_shells), jnp.asarray(a_shells)
+    r_shells_jnp = jnp.asarray(r_shells)
+    a_shells_jnp = chi2a(cosmo, r_shells_jnp)
     d_r_arr = jnp.full(len(r_shells), d_r)
     t_enter_jnp, t_exit_jnp = jnp.asarray(t_enter), jnp.asarray(t_exit)
     n_bar = float(pos.shape[0]) / float(np.prod(np.asarray(box_shape, dtype=float)))
@@ -82,7 +83,6 @@ def setup():
     observer = np.array([BOX / 2] * 3)
     d_r = CHI_MAX / N_SHELLS
     r_shells = np.linspace(d_r / 2, CHI_MAX - d_r / 2, N_SHELLS)
-    a_shells = np.full(N_SHELLS, 0.8)
     mask = np.ones(hp.nside2npix(NSIDE), dtype=bool)
     t_enter, t_exit = _box_ray_intervals(observer, [BOX] * 3, NSIDE)
 
@@ -90,7 +90,7 @@ def setup():
     pos = jnp.asarray(rng.uniform(0, MESH[0], size=(20_000, 3)))
     return {
         "cosmo": cosmo, "pos": pos, "observer": observer, "r_shells": r_shells,
-        "a_shells": a_shells, "d_r": d_r, "mask": mask,
+        "d_r": d_r, "mask": mask,
         "t_enter": t_enter, "t_exit": t_exit,
     }
 
@@ -98,7 +98,7 @@ def setup():
 def _call(s, return_full=False, shell_weights="nearest"):
     return convergence_Born_spherical(
         s["cosmo"], s["pos"], [BOX] * 3, MESH, s["observer"], s["r_shells"],
-        s["a_shells"], s["d_r"], NSIDE, s["mask"], Z_SOURCE,
+        s["d_r"], NSIDE, s["mask"], Z_SOURCE,
         t_enter=s["t_enter"], t_exit=s["t_exit"], return_full=return_full,
         shell_weights=shell_weights,
     )
@@ -117,7 +117,7 @@ def test_matches_the_per_shell_implementation(setup):
     new = np.asarray(_call(setup))
     ref = np.asarray(reference_born(
         setup["cosmo"], setup["pos"], [BOX] * 3, MESH, setup["observer"],
-        setup["r_shells"], setup["a_shells"], setup["d_r"], NSIDE,
+        setup["r_shells"], setup["d_r"], NSIDE,
         setup["mask"], Z_SOURCE, setup["t_enter"], setup["t_exit"],
     ))
 
@@ -147,7 +147,7 @@ def test_gradient_matches_the_per_shell_implementation(setup):
             else:
                 out = reference_born(
                     setup["cosmo"], pos, [BOX] * 3, MESH, setup["observer"],
-                    setup["r_shells"], setup["a_shells"], setup["d_r"], NSIDE,
+                    setup["r_shells"], setup["d_r"], NSIDE,
                     setup["mask"], Z_SOURCE, setup["t_enter"], setup["t_exit"],
                 )
             return (out * weights).sum()
